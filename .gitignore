@@ -1,0 +1,5 @@
+/build/
+/hyprsnow
+/pkg/
+/src/
+/*.pkg.tar.*

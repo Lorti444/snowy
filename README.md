@@ -1,2 +1,74 @@
-# hyprsnow
-Click-through snowfall for Wayland with interactive snowdrifts on Hyprland. C++20, EGL and OpenGL ES.
+# ❄ Hyprsnow
+
+Snow falls across your Wayland desktop. On Hyprland it piles up on tiled and floating windows, tumbles off as you resize them, and scatters when you sweep the pointer through a drift. Clicks and keyboard input pass through the overlay.
+
+[Download source ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip) · [По-русски](#установка)
+
+## Quick start
+
+On Arch Linux or CachyOS, extract the ZIP and open a terminal inside the folder containing PKGBUILD. Run as your regular user.
+
+~~~sh
+sudo pacman -S --needed base-devel
+makepkg -si
+hyprsnow
+~~~
+
+Press Ctrl+C to stop. For everyday use, launch **Hyprsnow** from the applications menu or bind `hyprsnow --toggle` to a shortcut. Launching it again turns the snow off. Use `sudo pacman -R hyprsnow` to uninstall the package.
+
+### Other Linux distributions
+
+Install a C++20 compiler, GNU Make, pkg-config, Wayland development libraries and scanner, wayland-protocols, EGL and GLES development libraries. On Debian/Ubuntu:
+
+~~~sh
+sudo apt install build-essential pkg-config libwayland-dev libwayland-bin wayland-protocols libegl-dev libgles-dev
+make -j4
+./hyprsnow
+~~~
+
+Optional `make install` installs to ~/.local. Include ~/.local/bin in your session PATH for the menu shortcut. The build uses the bundled layer-shell protocol XML and needs no network access.
+
+## Desktop support
+
+| Session | Behaviour |
+| --- | --- |
+| Hyprland | Window accumulation, icicles, cursor interaction, workspace tracking and fullscreen pause via Hyprland IPC |
+| KDE Plasma Wayland, Sway and other layer-shell compositors | Experimental snowfall only. No window or pointer tracking and no automatic fullscreen pause |
+| X11 or Wayland without zwlr_layer_shell_v1 | Unsupported |
+
+Requires EGL and OpenGL ES 3.0. Both modes were smoke-tested on Hyprland. Run `hyprsnow --generic` with the existing instance stopped to force simple snowfall. This mode lays displays out in a virtual horizontal row.
+
+For Hyprland with hyprlang, add this optional shortcut to hyprland.conf:
+
+~~~ini
+bind = SUPER SHIFT, S, exec, hyprsnow --toggle
+~~~
+
+For Sway, use `bindsym $mod+Shift+s exec hyprsnow --toggle`. In Plasma, add Hyprsnow to Autostart if you want snow at login.
+
+## Tune the snowfall
+
+From the source directory, copy the example once. Existing settings are preserved.
+
+~~~sh
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/hyprsnow"
+mkdir -p "$dir"
+cp -n hyprsnow.conf "$dir/hyprsnow.conf"
+~~~
+
+Edit that file while Hyprsnow runs. The default is 60 FPS. For a lighter effect try these values:
+
+~~~ini
+fps = 30
+rate = 80
+max_particles = 3000
+mouse = false
+~~~
+
+## Установка
+
+Скачай [ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip), распакуй и открой терминал в папке с PKGBUILD. На Arch или CachyOS установи `sudo pacman -S --needed base-devel`, затем выполни `makepkg -si` от обычного пользователя. В меню появится **Hyprsnow**. Повторный запуск выключает снег.
+
+В Hyprland снег оседает на окнах и реагирует на курсор. Для KDE Plasma Wayland и Sway предусмотрен экспериментальный режим простого снегопада. На X11 программа не работает.
+
+Настройки лежат в [hyprsnow.conf](hyprsnow.conf). Скопируй файл в ~/.config/hyprsnow/ и меняй параметры без перезапуска. Для ноутбука попробуй 30 FPS и отключи реакцию на мышь.
