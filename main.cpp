@@ -235,6 +235,20 @@ static int connectUnix(const std::string& path) {
     if (connect(fd, (sockaddr*)&a, sizeof a) < 0) { close(fd); return -1; }
     return fd;
 }
+// A stale NIRI_SOCKET inherited from an old graphical session must not
+// override the compositor we can actually use. Do not wait on a full backlog.
+static bool niriSocketReachable(const std::string& path) {
+    sockaddr_un addr{};
+    if (path.empty() || path.size() >= sizeof(addr.sun_path)) return false;
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) return false;
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    const int result = connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    const int error = errno;
+    close(fd);
+    return result == 0 || error == EAGAIN || error == EINPROGRESS;
+}
 static std::string hyprReq(const std::string& cmd) {
     int fd = connectUnix(g_hyprDir + "/.socket.sock");
     if (fd < 0) return {};
@@ -1817,7 +1831,18 @@ static void renderOutput(Output& o, const Mon* m) {
 }
 
 // ============================================================ PID / toggle
-static std::string pidPath() { return envs("XDG_RUNTIME_DIR", "/tmp") + "/hyprsnow.pid"; }
+static std::string pidPathFor(const std::filesystem::path& runtime, const std::string& display) {
+    const auto socket = (runtime / (display.empty() ? "wayland-0" : display)).lexically_normal().native();
+    uint64_t key = 14695981039346656037ULL;
+    for (unsigned char c : socket) {
+        key ^= c;
+        key *= 1099511628211ULL;
+    }
+    return (runtime / ("hyprsnow-" + std::to_string(key) + ".pid")).string();
+}
+static std::string pidPath() {
+    return pidPathFor(envs("XDG_RUNTIME_DIR", "/tmp"), envs("WAYLAND_DISPLAY"));
+}
 static pid_t runningPid() {
     std::ifstream f(pidPath()); pid_t pid = 0; f >> pid;
     if (pid <= 0 || pid == getpid()) return 0;
@@ -1844,12 +1869,21 @@ int main(int argc, char** argv) {
     if (envs("XDG_RUNTIME_DIR").empty()) { fprintf(stderr, "Missing XDG_RUNTIME_DIR\n"); return 1; }
     std::error_code ec;
     const auto niri = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "hyprsnow-niri";
-    const bool useNiri = !generic && !envs("NIRI_SOCKET").empty();
+    const std::string niriSocket = envs("NIRI_SOCKET");
+    const bool useNiri = !generic && niriSocketReachable(niriSocket);
     const bool haveNiri = !ec && access(niri.c_str(), X_OK) == 0;
     if (checkNiri) {
-        if (!useNiri || !haveNiri || toggle || checkLayers) {
-            fprintf(stderr, "--check requires Niri and a build with WITH_NIRI=1\n");
+        if (toggle || generic || checkLayers) {
+            fprintf(stderr, "--check inspects Niri IPC only; run it without --toggle, --generic or --check-layers\n");
             return 2;
+        }
+        if (!useNiri) {
+            fprintf(stderr, "--check could not reach NIRI_SOCKET; run it inside a Niri session\n");
+            return 1;
+        }
+        if (!haveNiri) {
+            fprintf(stderr, "--check needs the adjacent hyprsnow-niri executable (build with WITH_NIRI=1)\n");
+            return 1;
         }
         execl(niri.c_str(), "hyprsnow-niri", "--check", nullptr);
         perror("hyprsnow-niri");
@@ -1891,6 +1925,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (useNiri) fprintf(stderr, "Niri backend unavailable, using simple snowfall (build with WITH_NIRI=1)\n");
+    if (!niriSocket.empty() && !useNiri && !generic)
+        fprintf(stderr, "Ignoring unreachable NIRI_SOCKET; using Hyprland IPC\n");
     if (!generic) g_hyprDir = hyprDir();
     loadConfig();
 

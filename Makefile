@@ -45,7 +45,7 @@ build/%-client-protocol.h: build/%.xml
 build/%-protocol.c: build/%.xml
 > $(SCANNER) private-code $< $@
 build/%-protocol.o: build/%-protocol.c
-> $(CC) $(CFLAGS) -O2 -c $< -o $@
+> $(CC) $(CPPFLAGS) $(CFLAGS) $(shell pkg-config --cflags wayland-client) -O2 -c $< -o $@
 
 build/main.o: main.cpp $(GEN_H) | build
 > $(CXX) $(CXXFLAGS) -c $< -o $@

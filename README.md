@@ -32,7 +32,7 @@ Optional `make install` installs to ~/.local. Include ~/.local/bin in your sessi
 
 ### Niri
 
-The Arch package includes both backends. For a manual build with a recent Rust toolchain, run these commands in the repository root. The first Cargo build downloads the locked dependencies.
+The Arch package includes both backends. For a manual build with a recent Rust toolchain, run these commands in the repository root. On Debian/Ubuntu, also install `libxkbcommon-dev`. The first Cargo build downloads the locked dependencies.
 
 ~~~sh
 make -j4 WITH_NIRI=1
@@ -40,7 +40,7 @@ make WITH_NIRI=1 check
 make WITH_NIRI=1 install
 ~~~
 
-Start `hyprsnow` in either session. When NIRI_SOCKET is set the launcher uses the adjacent hyprsnow-niri executable if installed. Use `hyprsnow --check` inside Niri to inspect detected windows and layout accuracy, or `hyprsnow --generic` to force simple snowfall. Stop any running instance before switching modes. See the [Niri setup guide](nirisnow/README.md).
+Start `hyprsnow` in either session. When NIRI_SOCKET is set the launcher uses the adjacent hyprsnow-niri executable if installed. Use `hyprsnow --check` inside Niri to inspect detected windows and layout accuracy via IPC (it does not test rendering), or `hyprsnow --generic` to force simple snowfall. Stop any running instance before switching modes. Before upgrading from 0.1.x, stop that older instance; 0.2.0 tracks running overlays separately per Wayland display. See the [Niri setup guide](nirisnow/README.md).
 
 ## Desktop support
 
@@ -56,7 +56,7 @@ On Hyprland, run `hyprsnow --check-layers` to see which top and overlay surfaces
 | KDE Plasma Wayland, Sway and other layer-shell compositors | Experimental snowfall only. No window or pointer tracking and no automatic fullscreen pause |
 | X11 or Wayland without zwlr_layer_shell_v1 | Unsupported |
 
-Requires EGL and OpenGL ES 3.0. Both modes were smoke-tested on Hyprland. Run `hyprsnow --generic` with the existing instance stopped to force simple snowfall. This mode lays displays out in a virtual horizontal row.
+Requires EGL and OpenGL ES 3.0. See the [compatibility guide](COMPATIBILITY.md) for what was actually tested. Run `hyprsnow --generic` with the existing instance stopped to force simple snowfall. This mode lays displays out in a virtual horizontal row.
 
 For Hyprland with hyprlang, add this optional shortcut to hyprland.conf:
 
