@@ -2,7 +2,7 @@
 
 Snow falls across your Wayland desktop. On Hyprland it piles up on tiled and floating windows, tumbles off as you resize them, and scatters when you sweep the pointer through a drift. On Niri, the Rust backend by `//meow` tracks scrolling columns and sheds snow when tiles move. Clicks and keyboard input pass through the overlay.
 
-[Download source ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip) · [По-русски](#установка)
+[Watch the Hyprland demo (30 s, MP4)](https://github.com/tocendence-source/hyprsnow/releases/download/v0.2.0/hyprsnow-v0.2.0-full-showcase.mp4) · [Download source ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip) · [По-русски](#установка)
 
 ## Quick start
 
