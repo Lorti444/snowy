@@ -6,6 +6,8 @@ Snow falls across your Wayland desktop. On Hyprland it piles up on tiled and flo
 
 ## Quick start
 
+**Arch users:** the [AUR package hyprsnow](https://aur.archlinux.org/packages/hyprsnow) belongs to another project. This repository builds **hyprsnow-interactive**. Both install the command `hyprsnow` and conflict. Review the package name and URL before replacing an existing installation.
+
 On Arch Linux or CachyOS, extract the ZIP and open a terminal inside the folder containing PKGBUILD. Run as your regular user.
 
 ~~~sh
@@ -14,7 +16,7 @@ makepkg -si
 hyprsnow
 ~~~
 
-Press Ctrl+C to stop. For everyday use, launch **Hyprsnow** from the applications menu or bind `hyprsnow --toggle` to a shortcut. Launching it again turns the snow off. Use `sudo pacman -R hyprsnow` to uninstall the package.
+Press Ctrl+C to stop. For everyday use, launch **Hyprsnow** from the applications menu or bind `hyprsnow --toggle` to a shortcut. Launching it again turns the snow off. Use `sudo pacman -R hyprsnow-interactive` to uninstall the package.
 
 ### Other Linux distributions
 
@@ -29,6 +31,11 @@ make -j4
 Optional `make install` installs to ~/.local. Include ~/.local/bin in your session PATH for the menu shortcut. The build uses the bundled layer-shell protocol XML and needs no network access.
 
 ## Desktop support
+
+[Shell compatibility and troubleshooting / Совместимость оболочек](COMPATIBILITY.md)
+
+On Hyprland, run `hyprsnow --check-layers` to see which top and overlay surfaces block snow. Caelestia’s transparent drawers and border exclusion are handled automatically. To skip another transparent helper, set `ignore_layers = exact-name, helper-prefix-*` in the config. Replace the examples with your own namespaces. Save to reload. A lone `*` is ignored.
+
 
 | Session | Behaviour |
 | --- | --- |
@@ -66,6 +73,9 @@ mouse = false
 ~~~
 
 ## Установка
+
+Пакет `yay -S hyprsnow` относится к другому проекту. Этот репозиторий собирает пакет `hyprsnow-interactive`, команда запуска — `hyprsnow`. Из-за общего пути к программе эти пакеты конфликтуют. [Проверка слоёв и таблица оболочек](COMPATIBILITY.md).
+
 
 Скачай [ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip), распакуй и открой терминал в папке с PKGBUILD. На Arch или CachyOS установи `sudo pacman -S --needed base-devel`, затем выполни `makepkg -si` от обычного пользователя. В меню появится **Hyprsnow**. Повторный запуск выключает снег.
 

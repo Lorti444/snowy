@@ -50,6 +50,7 @@ static std::string envs(const char* k, const char* d = "") { const char* v = get
 
 // ============================================================ config (hot reload via inotify)
 struct Config {
+    std::vector<std::string> ignoredLayers;
     float rate = 190;        // снежинок/сек на мегапиксель
     float wind = 14;         // базовый ветер, px/s
     float gust = 30;         // амплитуда порывов
@@ -90,9 +91,8 @@ static bool parseHex(const std::string& s, float out[3]) {
 static bool parseBool(const std::string& v) {
     return v == "true" || v == "1" || v == "yes" || v == "on";
 }
-static void loadConfig() {
+static Config parseConfig(std::istream& f) {
     Config c;
-    std::ifstream f(cfgDir() + "/hyprsnow.conf");
     std::string line;
     while (std::getline(f, line)) {
         auto semi = line.find_first_of(";");
@@ -107,6 +107,17 @@ static void loadConfig() {
         };
         std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
         if (k.empty() || v.empty()) continue;
+        if (k == "ignore_layers") {
+            std::istringstream list(v);
+            std::string rule;
+            while (std::getline(list, rule, ',')) {
+                rule = trim(rule);
+                if (rule.empty() || rule == "*") continue;
+                if (rule.find('*') != std::string::npos && rule.find('*') != rule.size() - 1) continue;
+                c.ignoredLayers.push_back(rule);
+            }
+            continue;
+        }
         float fv = (float)atof(v.c_str());
         if (k == "rate") c.rate = clampf(fv, 0, 2000);
         else if (k == "wind") c.wind = clampf(fv, -300, 300);
@@ -129,7 +140,12 @@ static void loadConfig() {
         else if (k == "color_mid") parseHex(v, c.mid);
         else if (k == "color_shadow") parseHex(v, c.shadow);
     }
-    cfg = c;
+    return c;
+}
+
+static void loadConfig() {
+    std::ifstream file(cfgDir() + "/hyprsnow.conf");
+    cfg = parseConfig(file);
 }
 
 // ============================================================ minimal JSON
@@ -1078,6 +1094,12 @@ static void step(float dt) {
 
 // ============================================================ Hyprland state sync
 static bool isIgnoredLayerNs(const std::string& ns) {
+    if (ns == "caelestia-drawers" || ns == "caelestia-border-exclusion") return true;
+    for (const auto& rule : cfg.ignoredLayers) {
+        if (rule.back() == '*') {
+            if (ns.compare(0, rule.size() - 1, rule, 0, rule.size() - 1) == 0) return true;
+        } else if (ns == rule) return true;
+    }
     if (ns == "hyprsnow" || ns == "quickshell" || ns == "quickshell:background" ||
         ns == "quickshell:dock" || ns == "quickshell:companion" || ns == "quickshell:bar") return true;
     if (ns.find("screenframe") != std::string::npos) return true;
@@ -1120,8 +1142,7 @@ static void syncMonitors() {
     }
 }
 
-static void syncLayers() {
-    J jl = parseJson(hyprReq("j/layers"));
+static void applyLayers(const J& jl, bool report = false) {
     if (jl.t != J::Obj) return;
     S.layers.clear();
     for (auto& mo : S.mons) mo.topBarH = 0.f;
@@ -1137,16 +1158,20 @@ static void syncLayers() {
             if (arr.t != J::Arr) continue;
             for (const auto& e : arr.a) {
                 std::string ns = e["namespace"].s;
-                if (isIgnoredLayerNs(ns)) continue;
+
                 float lx = (float)e["x"].num(), ly = (float)e["y"].num();
                 float lw = (float)e["w"].num(), lh = (float)e["h"].num();
-                if (lw <= 1.f || lh <= 1.f) continue;
+                bool ignored = isIgnoredLayerNs(ns) || lw <= 1.f || lh <= 1.f;
+                if (mon && lw >= mon->w - 2.f && lh >= mon->h - 2.f &&
+                    (ns.find("corner") != std::string::npos || ns.find("effect") != std::string::npos ||
+                     ns.find("bg") != std::string::npos)) ignored = true;
+                if (report) {
+                    std::printf("%s  %s  %.0fx%.0f at %.0f,%.0f  %s\n", monName.c_str(),
+                                ignored ? "ignored" : "blocks ", lw, lh, lx, ly, ns.c_str());
+                }
+                if (ignored) continue;
 
                 if (mon) {
-                    // Защита от полноэкранных прозрачных служебных оверлеев (например, эффектов/углов)
-                    bool fullMon = (lw >= mon->w - 2.f && lh >= mon->h - 2.f);
-                    if (fullMon && (ns.find("corner") != std::string::npos || ns.find("effect") != std::string::npos || ns.find("bg") != std::string::npos))
-                        continue;
                     // Детекция верхнего бара на конкретном мониторе
                     if (ly <= mon->y + 4.f && lh < mon->h * 0.25f && lw > mon->w * 0.3f) {
                         mon->topBarH = std::max(mon->topBarH, (ly + lh) - mon->y);
@@ -1157,6 +1182,10 @@ static void syncLayers() {
         }
     }
     recomputeWorldBounds();
+}
+
+static void syncLayers() {
+    applyLayers(parseJson(hyprReq("j/layers")));
 }
 
 static void syncClients() {
@@ -1801,15 +1830,32 @@ static bool toggleExisting() {
 
 // ============================================================ main
 int main(int argc, char** argv) {
-    bool toggle = false, generic = envs("HYPRLAND_INSTANCE_SIGNATURE").empty();
+    bool checkLayers = false, toggle = false, generic = envs("HYPRLAND_INSTANCE_SIGNATURE").empty();
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--toggle")) toggle = true;
+        if (!strcmp(argv[i], "--check-layers")) checkLayers = true;
+        else if (!strcmp(argv[i], "--toggle")) toggle = true;
         else if (!strcmp(argv[i], "--generic")) generic = true;
-        else if (!strcmp(argv[i], "--version")) { puts("hyprsnow 0.1.0"); return 0; }
-        else if (!strcmp(argv[i], "--help")) { puts("hyprsnow [--toggle] [--generic] [--version]\nconfig: ~/.config/hyprsnow/hyprsnow.conf"); return 0; }
+        else if (!strcmp(argv[i], "--version")) { puts("hyprsnow 0.1.1"); return 0; }
+        else if (!strcmp(argv[i], "--help")) { puts("hyprsnow [--toggle] [--generic] [--check-layers] [--version]\nconfig: ~/.config/hyprsnow/hyprsnow.conf"); return 0; }
         else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return 2; }
     }
     if (envs("XDG_RUNTIME_DIR").empty()) { fprintf(stderr, "Missing XDG_RUNTIME_DIR\n"); return 1; }
+    if (checkLayers) {
+        if (generic || toggle) {
+            fprintf(stderr, "--check-layers requires Hyprland and runs separately from --toggle or --generic\n");
+            return 2;
+        }
+        loadConfig();
+        g_hyprDir = hyprDir();
+        syncMonitors();
+        J layers = parseJson(hyprReq("j/layers"));
+        if (S.mons.empty() || layers.t != J::Obj) {
+            fprintf(stderr, "Cannot read Hyprland monitors or layers\n");
+            return 1;
+        }
+        applyLayers(layers, true);
+        return 0;
+    }
     if (toggle && toggleExisting()) { unlink(pidPath().c_str()); return 0; }
     if (!toggle && runningPid() > 0) return 0;
     if (toggle) {

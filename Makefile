@@ -53,3 +53,9 @@ asan: clean hyprsnow
 clean:
 > rm -rf build hyprsnow
 .PHONY: all clean install asan
+.PHONY: check
+check: build/tests
+> ./build/tests
+
+build/tests: tests.cpp main.cpp $(GEN_H) $(filter-out build/main.o,$(OBJS)) | build
+> $(CXX) $(CXXFLAGS) $(LDFLAGS) tests.cpp $(filter-out build/main.o,$(OBJS)) -o $@ $(LDLIBS)
