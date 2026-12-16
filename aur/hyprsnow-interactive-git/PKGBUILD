@@ -1,0 +1,31 @@
+pkgname=hyprsnow-interactive-git
+pkgver=0.1.1.r0.g0000000
+pkgrel=1
+pkgdesc="Interactive Hyprland snowdrifts and a Wayland snowfall overlay"
+arch=('x86_64' 'aarch64')
+url="https://github.com/tocendence-source/hyprsnow"
+license=('LicenseRef-All-Rights-Reserved')
+depends=('wayland' 'libglvnd' 'gcc-libs' 'glibc')
+makedepends=('git' 'wayland-protocols' 'pkgconf')
+conflicts=('hyprsnow' 'hyprsnow-interactive')
+source=("hyprsnow::git+$url.git#branch=main")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd hyprsnow
+    printf '0.1.1.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+    make -C hyprsnow
+}
+
+check() {
+    make -C hyprsnow check
+}
+
+package() {
+    cd hyprsnow
+    make DESTDIR="$pkgdir" PREFIX=/usr install
+    install -Dm644 wlr-layer-shell-unstable-v1.xml "$pkgdir/usr/share/licenses/$pkgname/wlr-layer-shell-unstable-v1.xml"
+}
