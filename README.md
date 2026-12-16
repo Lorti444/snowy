@@ -6,9 +6,7 @@ Snow falls across your Wayland desktop. On Hyprland it piles up on tiled and flo
 
 ## Quick start
 
-**Arch users:** the [AUR package hyprsnow](https://aur.archlinux.org/packages/hyprsnow) belongs to another project. This repository builds **hyprsnow-interactive**. Both install the command `hyprsnow` and conflict. Review the package name and URL before replacing an existing installation.
-
-On Arch Linux or CachyOS, extract the ZIP and open a terminal inside the folder containing PKGBUILD. Run as your regular user.
+On Arch Linux, extract the source ZIP and run these commands in the directory containing `PKGBUILD`:
 
 ~~~sh
 sudo pacman -S --needed base-devel
@@ -87,10 +85,13 @@ mouse = false
 
 ## Установка
 
-Пакет `yay -S hyprsnow` относится к другому проекту. Этот репозиторий собирает пакет `hyprsnow-interactive`, команда запуска — `hyprsnow`. Из-за общего пути к программе эти пакеты конфликтуют. [Проверка слоёв и таблица оболочек](COMPATIBILITY.md).
+На Arch Linux распакуйте [архив с исходниками](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip) и выполните в папке с `PKGBUILD`:
 
-
-Скачай [ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip), распакуй и открой терминал в папке с PKGBUILD. На Arch или CachyOS установи `sudo pacman -S --needed base-devel`, затем выполни `makepkg -si` от обычного пользователя. В меню появится **Hyprsnow**. Повторный запуск выключает снег.
+~~~sh
+sudo pacman -S --needed base-devel
+makepkg -si
+hyprsnow
+~~~
 
 В пакет Arch входит Rust-версия для Niri от `//meow`. Запуск в обеих средах — `hyprsnow`. Диагностика Niri — `hyprsnow --check`. [Настройка Niri](nirisnow/README.md).
 
