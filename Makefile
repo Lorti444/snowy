@@ -16,6 +16,18 @@ OBJS   = build/main.o $(GEN_C:.c=.o)
 
 all: hyprsnow
 
+ifeq ($(WITH_NIRI),1)
+all install: niri
+.PHONY: niri check-niri
+niri:
+> cargo build --manifest-path nirisnow/Cargo.toml --locked --release --target-dir build/cargo
+> install -Dm755 build/cargo/release/nirisnow hyprsnow-niri
+
+check: check-niri
+check-niri:
+> cargo test --manifest-path nirisnow/Cargo.toml --locked --target-dir build/cargo
+endif
+
 build:
 > mkdir -p build
 
@@ -33,7 +45,7 @@ build/%-client-protocol.h: build/%.xml
 build/%-protocol.c: build/%.xml
 > $(SCANNER) private-code $< $@
 build/%-protocol.o: build/%-protocol.c
-> $(CC) $(CFLAGS) -O2 -c $< -o $@
+> $(CC) $(CPPFLAGS) $(CFLAGS) $(shell pkg-config --cflags wayland-client) -O2 -c $< -o $@
 
 build/main.o: main.cpp $(GEN_H) | build
 > $(CXX) $(CXXFLAGS) -c $< -o $@
@@ -42,6 +54,10 @@ hyprsnow: $(OBJS)
 > $(CXX) $(LDFLAGS) $(OBJS) -o $@ $(LDLIBS)
 
 install: hyprsnow
+ifeq ($(WITH_NIRI),1)
+> install -Dm755 hyprsnow-niri "$(DESTDIR)$(PREFIX)/bin/hyprsnow-niri"
+endif
+
 > install -Dm755 hyprsnow "$(DESTDIR)$(PREFIX)/bin/hyprsnow"
 > install -Dm644 hyprsnow.conf "$(DESTDIR)$(PREFIX)/share/hyprsnow/hyprsnow.conf"
 > install -Dm644 hyprsnow.desktop "$(DESTDIR)$(PREFIX)/share/applications/hyprsnow.desktop"
@@ -51,5 +67,11 @@ asan: LDLIBS += -fsanitize=address,undefined
 asan: clean hyprsnow
 
 clean:
-> rm -rf build hyprsnow
+> rm -rf build hyprsnow hyprsnow-niri
 .PHONY: all clean install asan
+.PHONY: check
+check: build/tests
+> ./build/tests
+
+build/tests: tests.cpp main.cpp $(GEN_H) $(filter-out build/main.o,$(OBJS)) | build
+> $(CXX) $(CXXFLAGS) $(LDFLAGS) tests.cpp $(filter-out build/main.o,$(OBJS)) -o $@ $(LDLIBS)

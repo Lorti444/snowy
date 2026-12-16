@@ -1,10 +1,12 @@
 # ❄ Hyprsnow
 
-Snow falls across your Wayland desktop. On Hyprland it piles up on tiled and floating windows, tumbles off as you resize them, and scatters when you sweep the pointer through a drift. Clicks and keyboard input pass through the overlay.
+Snow falls across your Wayland desktop. On Hyprland it piles up on tiled and floating windows, tumbles off as you resize them, and scatters when you sweep the pointer through a drift. On Niri, the Rust backend by `//meow` tracks scrolling columns and sheds snow when tiles move. Clicks and keyboard input pass through the overlay.
 
 [Download source ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip) · [По-русски](#установка)
 
 ## Quick start
+
+**Arch users:** the [AUR package hyprsnow](https://aur.archlinux.org/packages/hyprsnow) belongs to another project. This repository builds **hyprsnow-interactive**. Both install the command `hyprsnow` and conflict. Review the package name and URL before replacing an existing installation.
 
 On Arch Linux or CachyOS, extract the ZIP and open a terminal inside the folder containing PKGBUILD. Run as your regular user.
 
@@ -14,7 +16,7 @@ makepkg -si
 hyprsnow
 ~~~
 
-Press Ctrl+C to stop. For everyday use, launch **Hyprsnow** from the applications menu or bind `hyprsnow --toggle` to a shortcut. Launching it again turns the snow off. Use `sudo pacman -R hyprsnow` to uninstall the package.
+Press Ctrl+C to stop. For everyday use, launch **Hyprsnow** from the applications menu or bind `hyprsnow --toggle` to a shortcut. Launching it again turns the snow off. Use `sudo pacman -R hyprsnow-interactive` to uninstall the package.
 
 ### Other Linux distributions
 
@@ -28,15 +30,33 @@ make -j4
 
 Optional `make install` installs to ~/.local. Include ~/.local/bin in your session PATH for the menu shortcut. The build uses the bundled layer-shell protocol XML and needs no network access.
 
+### Niri
+
+The Arch package includes both backends. For a manual build with a recent Rust toolchain, run these commands in the repository root. On Debian/Ubuntu, also install `libxkbcommon-dev`. The first Cargo build downloads the locked dependencies.
+
+~~~sh
+make -j4 WITH_NIRI=1
+make WITH_NIRI=1 check
+make WITH_NIRI=1 install
+~~~
+
+Start `hyprsnow` in either session. When NIRI_SOCKET is set the launcher uses the adjacent hyprsnow-niri executable if installed. Use `hyprsnow --check` inside Niri to inspect detected windows and layout accuracy via IPC (it does not test rendering), or `hyprsnow --generic` to force simple snowfall. Stop any running instance before switching modes. Before upgrading from 0.1.x, stop that older instance; 0.2.0 tracks running overlays separately per Wayland display. See the [Niri setup guide](nirisnow/README.md).
+
 ## Desktop support
+
+[Shell compatibility and troubleshooting / Совместимость оболочек](COMPATIBILITY.md)
+
+On Hyprland, run `hyprsnow --check-layers` to see which top and overlay surfaces block snow. Caelestia’s transparent drawers and border exclusion are handled automatically. To skip another transparent helper, set `ignore_layers = exact-name, helper-prefix-*` in the config. Replace the examples with your own namespaces. Save to reload. A lone `*` is ignored.
+
 
 | Session | Behaviour |
 | --- | --- |
 | Hyprland | Window accumulation, icicles, cursor interaction, workspace tracking and fullscreen pause via Hyprland IPC |
+| Niri with Rust backend | Accumulation, icicles, scrolling, tiling and fullscreen pause. No cursor plowing. |
 | KDE Plasma Wayland, Sway and other layer-shell compositors | Experimental snowfall only. No window or pointer tracking and no automatic fullscreen pause |
 | X11 or Wayland without zwlr_layer_shell_v1 | Unsupported |
 
-Requires EGL and OpenGL ES 3.0. Both modes were smoke-tested on Hyprland. Run `hyprsnow --generic` with the existing instance stopped to force simple snowfall. This mode lays displays out in a virtual horizontal row.
+Requires EGL and OpenGL ES 3.0. See the [compatibility guide](COMPATIBILITY.md) for what was actually tested. Run `hyprsnow --generic` with the existing instance stopped to force simple snowfall. This mode lays displays out in a virtual horizontal row.
 
 For Hyprland with hyprlang, add this optional shortcut to hyprland.conf:
 
@@ -67,7 +87,12 @@ mouse = false
 
 ## Установка
 
+Пакет `yay -S hyprsnow` относится к другому проекту. Этот репозиторий собирает пакет `hyprsnow-interactive`, команда запуска — `hyprsnow`. Из-за общего пути к программе эти пакеты конфликтуют. [Проверка слоёв и таблица оболочек](COMPATIBILITY.md).
+
+
 Скачай [ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip), распакуй и открой терминал в папке с PKGBUILD. На Arch или CachyOS установи `sudo pacman -S --needed base-devel`, затем выполни `makepkg -si` от обычного пользователя. В меню появится **Hyprsnow**. Повторный запуск выключает снег.
+
+В пакет Arch входит Rust-версия для Niri от `//meow`. Запуск в обеих средах — `hyprsnow`. Диагностика Niri — `hyprsnow --check`. [Настройка Niri](nirisnow/README.md).
 
 В Hyprland снег оседает на окнах и реагирует на курсор. Для KDE Plasma Wayland и Sway предусмотрен экспериментальный режим простого снегопада. На X11 программа не работает.
 
