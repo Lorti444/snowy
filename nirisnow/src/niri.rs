@@ -419,6 +419,8 @@ pub fn request(name: &str) -> Result<Value> {
 
 fn open_stream() -> Result<BufReader<UnixStream>> {
     let mut stream = connect()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     writeln!(stream, "\"EventStream\"")?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
@@ -427,6 +429,8 @@ fn open_stream() -> Result<BufReader<UnixStream>> {
     if reply.get("Ok").is_none() {
         bail!("niri отклонил EventStream: {reply}");
     }
+    // An idle subscription is healthy; only the handshake is time limited.
+    reader.get_ref().set_read_timeout(None)?;
     Ok(reader)
 }
 
