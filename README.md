@@ -1,6 +1,6 @@
 # ❄ Hyprsnow
 
-Snow falls across your Wayland desktop. On Hyprland it piles up on tiled and floating windows, tumbles off as you resize them, and scatters when you sweep the pointer through a drift. Clicks and keyboard input pass through the overlay.
+Snow falls across your Wayland desktop. On Hyprland it piles up on tiled and floating windows, tumbles off as you resize them, and scatters when you sweep the pointer through a drift. On Niri, the Rust backend by `//meow` tracks scrolling columns and sheds snow when tiles move. Clicks and keyboard input pass through the overlay.
 
 [Download source ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip) · [По-русски](#установка)
 
@@ -30,6 +30,18 @@ make -j4
 
 Optional `make install` installs to ~/.local. Include ~/.local/bin in your session PATH for the menu shortcut. The build uses the bundled layer-shell protocol XML and needs no network access.
 
+### Niri
+
+The Arch package includes both backends. For a manual build with a recent Rust toolchain, run these commands in the repository root. The first Cargo build downloads the locked dependencies.
+
+~~~sh
+make -j4 WITH_NIRI=1
+make WITH_NIRI=1 check
+make WITH_NIRI=1 install
+~~~
+
+Start `hyprsnow` in either session. When NIRI_SOCKET is set the launcher uses the adjacent hyprsnow-niri executable if installed. Use `hyprsnow --check` inside Niri to inspect detected windows and layout accuracy, or `hyprsnow --generic` to force simple snowfall. Stop any running instance before switching modes. See the [Niri setup guide](nirisnow/README.md).
+
 ## Desktop support
 
 [Shell compatibility and troubleshooting / Совместимость оболочек](COMPATIBILITY.md)
@@ -40,6 +52,7 @@ On Hyprland, run `hyprsnow --check-layers` to see which top and overlay surfaces
 | Session | Behaviour |
 | --- | --- |
 | Hyprland | Window accumulation, icicles, cursor interaction, workspace tracking and fullscreen pause via Hyprland IPC |
+| Niri with Rust backend | Accumulation, icicles, scrolling, tiling and fullscreen pause. No cursor plowing. |
 | KDE Plasma Wayland, Sway and other layer-shell compositors | Experimental snowfall only. No window or pointer tracking and no automatic fullscreen pause |
 | X11 or Wayland without zwlr_layer_shell_v1 | Unsupported |
 
@@ -78,6 +91,8 @@ mouse = false
 
 
 Скачай [ZIP](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip), распакуй и открой терминал в папке с PKGBUILD. На Arch или CachyOS установи `sudo pacman -S --needed base-devel`, затем выполни `makepkg -si` от обычного пользователя. В меню появится **Hyprsnow**. Повторный запуск выключает снег.
+
+В пакет Arch входит Rust-версия для Niri от `//meow`. Запуск в обеих средах — `hyprsnow`. Диагностика Niri — `hyprsnow --check`. [Настройка Niri](nirisnow/README.md).
 
 В Hyprland снег оседает на окнах и реагирует на курсор. Для KDE Plasma Wayland и Sway предусмотрен экспериментальный режим простого снегопада. На X11 программа не работает.
 

@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <filesystem>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -1821,7 +1822,7 @@ static pid_t runningPid() {
     std::ifstream f(pidPath()); pid_t pid = 0; f >> pid;
     if (pid <= 0 || pid == getpid()) return 0;
     std::ifstream comm("/proc/" + std::to_string(pid) + "/comm"); std::string c; comm >> c;
-    return (c == "hyprsnow" && kill(pid, 0) == 0) ? pid : 0;
+    return ((c == "hyprsnow" || c == "hyprsnow-niri") && kill(pid, 0) == 0) ? pid : 0;
 }
 static bool toggleExisting() {
     pid_t pid = runningPid();
@@ -1830,16 +1831,31 @@ static bool toggleExisting() {
 
 // ============================================================ main
 int main(int argc, char** argv) {
-    bool checkLayers = false, toggle = false, generic = envs("HYPRLAND_INSTANCE_SIGNATURE").empty();
+    bool checkLayers = false, toggle = false, generic = false, checkNiri = false;
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--check-layers")) checkLayers = true;
+        if (!strcmp(argv[i], "--check")) checkNiri = true;
+        else if (!strcmp(argv[i], "--check-layers")) checkLayers = true;
         else if (!strcmp(argv[i], "--toggle")) toggle = true;
         else if (!strcmp(argv[i], "--generic")) generic = true;
-        else if (!strcmp(argv[i], "--version")) { puts("hyprsnow 0.1.1"); return 0; }
-        else if (!strcmp(argv[i], "--help")) { puts("hyprsnow [--toggle] [--generic] [--check-layers] [--version]\nconfig: ~/.config/hyprsnow/hyprsnow.conf"); return 0; }
+        else if (!strcmp(argv[i], "--version")) { puts("hyprsnow 0.2.0"); return 0; }
+        else if (!strcmp(argv[i], "--help")) { puts("hyprsnow [--toggle] [--generic] [--check-layers] [--check] [--version]\nconfig: ~/.config/hyprsnow/hyprsnow.conf"); return 0; }
         else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return 2; }
     }
     if (envs("XDG_RUNTIME_DIR").empty()) { fprintf(stderr, "Missing XDG_RUNTIME_DIR\n"); return 1; }
+    std::error_code ec;
+    const auto niri = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "hyprsnow-niri";
+    const bool useNiri = !generic && !envs("NIRI_SOCKET").empty();
+    const bool haveNiri = !ec && access(niri.c_str(), X_OK) == 0;
+    if (checkNiri) {
+        if (!useNiri || !haveNiri || toggle || checkLayers) {
+            fprintf(stderr, "--check requires Niri and a build with WITH_NIRI=1\n");
+            return 2;
+        }
+        execl(niri.c_str(), "hyprsnow-niri", "--check", nullptr);
+        perror("hyprsnow-niri");
+        return 1;
+    }
+    generic = generic || useNiri || envs("HYPRLAND_INSTANCE_SIGNATURE").empty();
     if (checkLayers) {
         if (generic || toggle) {
             fprintf(stderr, "--check-layers requires Hyprland and runs separately from --toggle or --generic\n");
@@ -1868,6 +1884,13 @@ int main(int argc, char** argv) {
     }
 
     { std::ofstream pf(pidPath()); pf << getpid(); }
+    if (useNiri && haveNiri) {
+        execl(niri.c_str(), "hyprsnow-niri", nullptr);
+        perror("hyprsnow-niri");
+        unlink(pidPath().c_str());
+        return 1;
+    }
+    if (useNiri) fprintf(stderr, "Niri backend unavailable, using simple snowfall (build with WITH_NIRI=1)\n");
     if (!generic) g_hyprDir = hyprDir();
     loadConfig();
 

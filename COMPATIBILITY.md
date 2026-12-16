@@ -9,7 +9,7 @@
 | Оболочка или панель | Что проверено и чего ожидать |
 |---|---|
 | [Quickshell](https://quickshell.org/) | На двух мониторах проверена обработка слоёв bar, dock, companion, screenframe и screenCorners. В собственных конфигурациях имена могут отличаться. |
-| [Caelestia](https://github.com/caelestia-dots/shell) | В 0.1.1 прозрачные caelestia-drawers и caelestia-border-exclusion пропускают снег. Тест воспроизводит [данные из issue #1](https://github.com/tocendence-source/hyprsnow/issues/1). Всплывающие меню с другими именами сохраняют приоритет. |
+| [Caelestia](https://github.com/caelestia-dots/shell) | С версии 0.1.1 прозрачные caelestia-drawers и caelestia-border-exclusion пропускают снег. Тест воспроизводит [данные из issue #1](https://github.com/tocendence-source/hyprsnow/issues/1). Всплывающие меню с другими именами сохраняют приоритет. |
 | [Waybar](https://github.com/Alexays/Waybar) | Хороший вариант для обычной узкой панели. Автотест проверяет верхний отступ и перекрытие в границах панели. |
 | [end-4 / illogical-impulse](https://github.com/end-4/dots-hyprland) | Ожидается интерактивный режим. Проверьте боковые панели и обзор рабочих столов в открытом и закрытом состоянии. |
 | [DMS / Dux Shell](https://github.com/duxlabs-dev/dux-shell) | Ожидается интерактивный режим. Проверьте лаунчер, панель управления и каждый монитор. |
@@ -17,13 +17,13 @@
 | [AGS / Astal](https://github.com/Aylur/ags) и [Eww](https://github.com/elkowar/eww) | Результат зависит от конкретных виджетов. Окно на весь экран с маленьким виджетом может перекрывать снег на всей площади. |
 | [HyprPanel](https://github.com/Jas-SinghFSU/HyprPanel) | Ожидается интерактивный режим. Проверьте высоту панели и область меню уведомлений. |
 
-Прогнозы для отдельных оболочек основаны на архитектуре Hyprland. Автотесты используют геометрию слоёв, полноценный сеанс каждой из этих оболочек для версии 0.1.1 не проводился.
+Прогнозы для отдельных оболочек основаны на архитектуре Hyprland. Автотесты используют геометрию слоёв, полноценный сеанс каждой из этих оболочек для этой версии не проводился.
 
 ## Другие композиторы
 
 | Среда | Режим и проверка |
 |---|---|
-| [Niri](https://github.com/niri-wm/niri) 26.04 | Обычный снегопад. Проверены запуск и отправка кадров во вложенном сеансе. Интерактивный Nirisnow из сообщества — отдельный проект со своим IPC и конфигом. |
+| [Niri](https://github.com/niri-wm/niri) 26.04 | В сборке с [Nirisnow](nirisnow/README.md) есть сугробы, осыпание при прокрутке, сосульки и пауза в fullscreen. Без реакции на мышь. Во вложенном Niri проверены запуск, диагностика и вывод кадров. Версия 26.04 рассчитывает позиции тайлов приближённо. При сборке без Rust доступен обычный снегопад. |
 | KDE Plasma Wayland | Обычный снегопад. Проверены запуск и отправка кадров на виртуальном выходе KWin. Панели Plasma в этом тесте не запускались. |
 | [Sway](https://github.com/swaywm/sway), [labwc](https://github.com/labwc/labwc), [Wayfire](https://github.com/WayfireWM/wayfire), MangoWC, river | Ожидается обычный снегопад при наличии zwlr_layer_shell_v1, EGL и GLES 3.0. В этих сеансах не проверено. |
 | GNOME Shell / Mutter без layer-shell, X11, включая обычный i3 | Запуск оверлея в таком сеансе не поддерживается. |
