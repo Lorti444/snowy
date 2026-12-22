@@ -60,17 +60,6 @@ make -j4
 ./snowy
 ```
 
-## MangoWC keybinds
-
-Add to `~/.config/mango/config.conf`:
-
-```ini
-bind=SUPER+SHIFT,S,spawn,snowy --toggle
-bind=SUPER+ALT,S,spawn,snowy --next-mode
-bind=SUPER+CTRL,S,spawn,snowy --pick-mode
-bind=SUPER+SHIFT,C,spawn,snowy --clear
-```
-
 ## Snow modes
 
 ```sh
@@ -151,15 +140,6 @@ make -j4
 make check
 make install
 snowy --toggle
-```
-
-### Бинды в `~/.config/mango/config.conf`
-
-```ini
-bind=SUPER+SHIFT,S,spawn,snowy --toggle
-bind=SUPER+ALT,S,spawn,snowy --next-mode
-bind=SUPER+CTRL,S,spawn,snowy --pick-mode
-bind=SUPER+SHIFT,C,spawn,snowy --clear
 ```
 
 ### Управление

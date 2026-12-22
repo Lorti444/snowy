@@ -29,16 +29,7 @@ make install
 snowy --toggle
 ```
 
-### Usage & MangoWC keybinds
-
-Add to `~/.config/mango/config.conf`:
-
-```ini
-bind=SUPER+SHIFT,S,spawn,snowy --toggle
-bind=SUPER+ALT,S,spawn,snowy --next-mode
-bind=SUPER+CTRL,S,spawn,snowy --pick-mode
-bind=SUPER+SHIFT,C,spawn,snowy --clear
-```
+### Usage
 
 CLI commands:
 
@@ -112,10 +103,3 @@ color_shadow   = #DCEEFF
    cp -n /usr/share/snowy/snowy.conf ~/.config/snowy/snowy.conf
    ```
    Примеры: `mode = cozy`, `accum_rate = 0.08` (совсем медленное накопление), `fps = 30` и `max_particles = 1500` (меньше нагрузки на CPU), `accumulate = false` (снег без сугробов).
-4. **Бинды для MangoWC** (`~/.config/mango/config.conf`):
-   ```ini
-   bind=SUPER+SHIFT,S,spawn,snowy --toggle
-   bind=SUPER+ALT,S,spawn,snowy --next-mode
-   bind=SUPER+CTRL,S,spawn,snowy --pick-mode
-   bind=SUPER+SHIFT,C,spawn,snowy --clear
-   ```
