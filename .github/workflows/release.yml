@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-arch:
+    name: Build Arch package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and test Arch package
+        run: |
+          mkdir -p dist
+          docker run --rm -v "$PWD:/repo" archlinux:base-devel bash -euxo pipefail -c '
+            pacman -Syu --noconfirm wayland wayland-protocols libglvnd pkgconf
+            useradd -m builder
+            mkdir -p /home/builder/pkg
+            cp /repo/{PKGBUILD,Makefile,main.cpp,tests.cpp,snowy.conf,snowy.desktop,wlr-layer-shell-unstable-v1.xml} /home/builder/pkg/
+            chown -R builder:builder /home/builder/pkg
+            su - builder -c "cd /home/builder/pkg && makepkg --noconfirm --clean"
+            cp /home/builder/pkg/snowy-*.pkg.tar.zst /repo/dist/
+            rm -f /repo/dist/*-debug-*.pkg.tar.zst
+          '
+          (cd dist && sha256sum snowy-*.pkg.tar.zst > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/snowy-*.pkg.tar.zst
+            dist/SHA256SUMS.txt
