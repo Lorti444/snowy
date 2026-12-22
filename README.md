@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/snowy-banner.png" alt="Snowy — Interactive snowfall for MangoWC" width="760">
+</p>
+
 # ❄ Snowy
 
 Interactive click-through snowfall for **MangoWC** (C++20, Wayland layer-shell, EGL + OpenGL ES 3.0).

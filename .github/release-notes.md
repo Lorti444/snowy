@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Lorti444/snowy/main/assets/snowy-banner.png" alt="Snowy — Interactive snowfall for MangoWC" width="760">
+</p>
+
 ## ❄ Snowy v0.3.0
 
 Interactive click-through snowfall for **MangoWC** (and Hyprland / generic Wayland layer-shell), based on [tocendence-source/hyprsnow](https://github.com/tocendence-source/hyprsnow).
