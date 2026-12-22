@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Hyprsnow
+Name=Snowy
 Comment=Toggle desktop snowfall
 Comment[ru]=Включить или выключить снег
-Exec=hyprsnow --toggle
+Exec=snowy --toggle
 Icon=weather-snow
 Categories=Utility;
 Terminal=false

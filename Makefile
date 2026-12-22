@@ -1,4 +1,4 @@
-# hyprsnow — Makefile (рецепты используют '>' вместо TAB)
+# snowy — Makefile (recipes use '>' instead of TAB)
 .RECIPEPREFIX = >
 CXX      ?= g++
 PKGS      = wayland-client wayland-egl egl glesv2
@@ -14,19 +14,7 @@ GEN_H  = $(PROTOS:%=build/%-client-protocol.h)
 GEN_C  = $(PROTOS:%=build/%-protocol.c)
 OBJS   = build/main.o $(GEN_C:.c=.o)
 
-all: hyprsnow
-
-ifeq ($(WITH_NIRI),1)
-all install: niri
-.PHONY: niri check-niri
-niri:
-> cargo build --manifest-path nirisnow/Cargo.toml --locked --release --target-dir build/cargo
-> install -Dm755 build/cargo/release/nirisnow hyprsnow-niri
-
-check: check-niri
-check-niri:
-> cargo test --manifest-path nirisnow/Cargo.toml --locked --target-dir build/cargo
-endif
+all: snowy
 
 build:
 > mkdir -p build
@@ -50,28 +38,25 @@ build/%-protocol.o: build/%-protocol.c
 build/main.o: main.cpp $(GEN_H) | build
 > $(CXX) $(CXXFLAGS) -c $< -o $@
 
-hyprsnow: $(OBJS)
+snowy: $(OBJS)
 > $(CXX) $(LDFLAGS) $(OBJS) -o $@ $(LDLIBS)
 
-install: hyprsnow
-ifeq ($(WITH_NIRI),1)
-> install -Dm755 hyprsnow-niri "$(DESTDIR)$(PREFIX)/bin/hyprsnow-niri"
-endif
-
-> install -Dm755 hyprsnow "$(DESTDIR)$(PREFIX)/bin/hyprsnow"
-> install -Dm644 hyprsnow.conf "$(DESTDIR)$(PREFIX)/share/hyprsnow/hyprsnow.conf"
-> install -Dm644 hyprsnow.desktop "$(DESTDIR)$(PREFIX)/share/applications/hyprsnow.desktop"
+install: snowy
+> install -Dm755 snowy "$(DESTDIR)$(PREFIX)/bin/snowy"
+> install -Dm644 snowy.conf "$(DESTDIR)$(PREFIX)/share/snowy/snowy.conf"
+> install -Dm644 snowy.desktop "$(DESTDIR)$(PREFIX)/share/applications/snowy.desktop"
 
 asan: CXXFLAGS = -O1 -g -fsanitize=address,undefined -std=c++20 $(shell pkg-config --cflags $(PKGS)) -Ibuild
 asan: LDLIBS += -fsanitize=address,undefined
-asan: clean hyprsnow
+asan: clean snowy
 
 clean:
-> rm -rf build hyprsnow hyprsnow-niri
-.PHONY: all clean install asan
-.PHONY: check
+> rm -rf build snowy
+
 check: build/tests
 > ./build/tests
 
 build/tests: tests.cpp main.cpp $(GEN_H) $(filter-out build/main.o,$(OBJS)) | build
 > $(CXX) $(CXXFLAGS) $(LDFLAGS) tests.cpp $(filter-out build/main.o,$(OBJS)) -o $@ $(LDLIBS)
+
+.PHONY: all clean install asan check

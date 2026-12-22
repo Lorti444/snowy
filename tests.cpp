@@ -50,23 +50,22 @@ static void physicsTests() {
     assert(S.ps.size() == count);
 }
 
-static void niriSocketTests() {
-    char dir[] = "/tmp/hyprsnow-ipc-test.XXXXXX";
+static void unixSocketTests() {
+    char dir[] = "/tmp/snowy-ipc-test.XXXXXX";
     assert(mkdtemp(dir));
     const std::string path = std::string(dir) + "/ipc.sock";
-    assert(!niriSocketReachable(""));
-    assert(!niriSocketReachable(path));
+    assert(!unixSocketReachable(""));
+    assert(!unixSocketReachable(path));
     {
         std::ofstream file(path);
         assert(file.good());
     }
-    assert(!niriSocketReachable(path));
+    assert(!unixSocketReachable(path));
     assert(unlink(path.c_str()) == 0);
 
     const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0 && (errno == EPERM || errno == EACCES)) {
-        // Some restricted builders cannot create local sockets at all.
-        puts("Live and stale Niri socket fixture skipped: AF_UNIX denied");
+        puts("Live and stale socket fixture skipped: AF_UNIX denied");
         assert(rmdir(dir) == 0);
         return;
     }
@@ -76,9 +75,9 @@ static void niriSocketTests() {
     memcpy(addr.sun_path, path.c_str(), path.size() + 1);
     assert(bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
     assert(listen(fd, 1) == 0);
-    assert(niriSocketReachable(path));
+    assert(unixSocketReachable(path));
     close(fd);
-    assert(!niriSocketReachable(path)); // Stale socket file still exists.
+    assert(!unixSocketReachable(path)); // Stale socket file still exists.
     assert(unlink(path.c_str()) == 0);
     assert(rmdir(dir) == 0);
 }
@@ -224,10 +223,10 @@ static void pidPathTests() {
 
 int main() {
     pidPathTests();
-    niriSocketTests();
+    unixSocketTests();
     layerTests();
     physicsTests();
     mangoTests();
     modeTests();
-    puts("Niri socket, MangoWC, modes, layer, config and snow physics tests passed");
+    puts("Socket, MangoWC, modes, layer, config and snow physics tests passed");
 }

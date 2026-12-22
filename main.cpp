@@ -1,4 +1,4 @@
-// hyprsnow — фотореалистичный интерактивный снег поверх окон Hyprland (New Year Edition).
+// snowy — интерактивный снег поверх окон MangoWC / Hyprland (на базе hyprsnow).
 // C++20, Wayland (layer-shell overlay), EGL + GLES 3.0. Без XWayland, без UI-фреймворков.
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -98,7 +98,17 @@ static constexpr size_t SNOW_MODE_COUNT = sizeof(SNOW_MODES) / sizeof(SNOW_MODES
 static std::string cfgDir() {
     std::string x = envs("XDG_CONFIG_HOME");
     if (x.empty()) x = envs("HOME") + "/.config";
-    return x + "/hyprsnow";
+    return x + "/snowy";
+}
+static std::string cfgFilePath() {
+    std::string primary = cfgDir() + "/snowy.conf";
+    struct stat st{};
+    if (stat(primary.c_str(), &st) == 0) return primary;
+    std::string x = envs("XDG_CONFIG_HOME");
+    if (x.empty()) x = envs("HOME") + "/.config";
+    std::string legacy = x + "/hyprsnow/hyprsnow.conf";
+    if (stat(legacy.c_str(), &st) == 0) return legacy;
+    return primary;
 }
 static bool parseHex(const std::string& s, float out[3]) {
     std::string h = s;
@@ -247,7 +257,7 @@ static Config parseConfig(std::istream& f) {
 
 static std::string g_runtimeModeOverride;
 static void loadConfig() {
-    std::ifstream file(cfgDir() + "/hyprsnow.conf");
+    std::ifstream file(cfgFilePath());
     cfg = parseConfig(file);
     if (!g_runtimeModeOverride.empty()) applySnowMode(cfg, g_runtimeModeOverride);
 }
@@ -373,9 +383,6 @@ static bool unixSocketReachable(const std::string& path) {
     const int error = errno;
     close(fd);
     return result == 0 || error == EAGAIN || error == EINPROGRESS;
-}
-static bool niriSocketReachable(const std::string& path) {
-    return unixSocketReachable(path);
 }
 static std::string mangoSocketPath() {
     std::string sig = envs("MANGO_INSTANCE_SIGNATURE");
@@ -1293,7 +1300,7 @@ static bool isIgnoredLayerNs(const std::string& ns) {
             if (ns.compare(0, rule.size() - 1, rule, 0, rule.size() - 1) == 0) return true;
         } else if (ns == rule) return true;
     }
-    if (ns == "hyprsnow" || ns == "quickshell" || ns == "quickshell:background" ||
+    if (ns == "snowy" || ns == "hyprsnow" || ns == "quickshell" || ns == "quickshell:background" ||
         ns == "quickshell:dock" || ns == "quickshell:companion" || ns == "quickshell:bar") return true;
     if (ns.find("screenframe") != std::string::npos) return true;
     if (ns.find(":background") != std::string::npos) return true;
@@ -1819,7 +1826,7 @@ static void createSurface(Output& o) {
     if (W.fsm) { o.fs = wp_fractional_scale_manager_v1_get_fractional_scale(W.fsm, o.surf); wp_fractional_scale_v1_add_listener(o.fs, &fsL, &o); }
     if (W.vpr) o.vp = wp_viewporter_get_viewport(W.vpr, o.surf);
     uint32_t layerLevel = g_backend == Backend::Mango ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
-    o.ls = zwlr_layer_shell_v1_get_layer_surface(W.layer, o.surf, o.wo, layerLevel, "hyprsnow");
+    o.ls = zwlr_layer_shell_v1_get_layer_surface(W.layer, o.surf, o.wo, layerLevel, "snowy");
     zwlr_layer_surface_v1_set_anchor(o.ls, 15);
     zwlr_layer_surface_v1_set_size(o.ls, 0, 0);
     zwlr_layer_surface_v1_set_exclusive_zone(o.ls, -1);
@@ -2291,7 +2298,7 @@ static std::string runtimePathFor(const std::filesystem::path& runtime, const st
         key ^= c;
         key *= 1099511628211ULL;
     }
-    return (runtime / ("hyprsnow-" + std::to_string(key) + ext)).string();
+    return (runtime / ("snowy-" + std::to_string(key) + ext)).string();
 }
 static std::string pidPathFor(const std::filesystem::path& runtime, const std::string& display) {
     return runtimePathFor(runtime, display, ".pid");
@@ -2315,7 +2322,7 @@ static void writeModeFile(const std::string& m) {
 static std::string currentConfiguredMode() {
     std::string m = readModeFile();
     if (!m.empty()) return m;
-    std::ifstream file(cfgDir() + "/hyprsnow.conf");
+    std::ifstream file(cfgFilePath());
     Config c = parseConfig(file);
     return c.mode;
 }
@@ -2323,7 +2330,7 @@ static pid_t runningPid() {
     std::ifstream f(pidPath()); pid_t pid = 0; f >> pid;
     if (pid <= 0 || pid == getpid()) return 0;
     std::ifstream comm("/proc/" + std::to_string(pid) + "/comm"); std::string c; comm >> c;
-    return ((c == "hyprsnow" || c == "hyprsnow-niri" || c == "mangosnow") && kill(pid, 0) == 0) ? pid : 0;
+    return ((c == "snowy" || c == "hyprsnow" || c == "mangosnow") && kill(pid, 0) == 0) ? pid : 0;
 }
 static const char* modeDesc(const std::string& raw) {
     std::string m = normalizeMode(raw);
@@ -2409,11 +2416,11 @@ static bool toggleExisting() {
 
 // ============================================================ main
 int main(int argc, char** argv) {
-    bool checkLayers = false, toggle = false, generic = false, checkNiri = false;
+    bool checkLayers = false, toggle = false, generic = false, checkIpc = false;
     bool listModes = false, nextMode = false, currentMode = false, pickMode = false, clearSnow = false;
     std::string requestedMode;
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--check")) checkNiri = true;
+        if (!strcmp(argv[i], "--check")) checkIpc = true;
         else if (!strcmp(argv[i], "--check-layers")) checkLayers = true;
         else if (!strcmp(argv[i], "--toggle")) toggle = true;
         else if (!strcmp(argv[i], "--generic")) generic = true;
@@ -2428,10 +2435,10 @@ int main(int argc, char** argv) {
         } else if (!strncmp(argv[i], "--mode=", 7)) {
             requestedMode = argv[i] + 7;
         }
-        else if (!strcmp(argv[i], "--version")) { puts("hyprsnow 0.2.0"); return 0; }
+        else if (!strcmp(argv[i], "--version")) { puts("snowy 0.3.0"); return 0; }
         else if (!strcmp(argv[i], "--help")) {
-            puts("hyprsnow [--toggle] [--mode <name>] [--next-mode] [--pick-mode] [--clear] [--list-modes] [--current-mode] [--generic] [--check-layers] [--check] [--version]\n"
-                 "config: ~/.config/hyprsnow/hyprsnow.conf");
+            puts("snowy [--toggle] [--mode <name>] [--next-mode] [--pick-mode] [--clear] [--list-modes] [--current-mode] [--generic] [--check-layers] [--check] [--version]\n"
+                 "config: ~/.config/snowy/snowy.conf");
             return 0;
         }
         else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return 2; }
@@ -2449,7 +2456,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (clearSnow) {
-        if (!requestedMode.empty() || nextMode || pickMode || toggle || generic || checkLayers || checkNiri) {
+        if (!requestedMode.empty() || nextMode || pickMode || toggle || generic || checkLayers || checkIpc) {
             fprintf(stderr, "--clear cannot be combined with other mode/launch flags\n");
             return 2;
         }
@@ -2464,7 +2471,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (pickMode) {
-        if (!requestedMode.empty() || nextMode || toggle || generic || checkLayers || checkNiri) {
+        if (!requestedMode.empty() || nextMode || toggle || generic || checkLayers || checkIpc) {
             fprintf(stderr, "--pick-mode cannot be combined with other mode/launch flags\n");
             return 2;
         }
@@ -2496,7 +2503,7 @@ int main(int argc, char** argv) {
         requestedMode = normalizeMode(requestedMode);
     }
     if (nextMode) {
-        if (!requestedMode.empty() || toggle || generic || checkLayers || checkNiri) {
+        if (!requestedMode.empty() || toggle || generic || checkLayers || checkIpc) {
             fprintf(stderr, "--next-mode cannot be combined with other mode/launch flags\n");
             return 2;
         }
@@ -2511,7 +2518,7 @@ int main(int argc, char** argv) {
     if (!requestedMode.empty()) {
         pid_t pid = runningPid();
         writeModeFile(requestedMode);
-        if (pid > 0 && !toggle && !checkLayers && !checkNiri) {
+        if (pid > 0 && !toggle && !checkLayers && !checkIpc) {
             kill(pid, SIGUSR1);
             notifySnow("Snowy: " + requestedMode, modeDesc(requestedMode));
             std::puts(requestedMode.c_str());
@@ -2519,29 +2526,15 @@ int main(int argc, char** argv) {
         }
         g_runtimeModeOverride = requestedMode;
     }
-    std::error_code ec;
-    const auto niri = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "hyprsnow-niri";
-    const std::string niriSocket = envs("NIRI_SOCKET");
-    const bool useNiri = !generic && niriSocketReachable(niriSocket);
-    const bool haveNiri = !ec && access(niri.c_str(), X_OK) == 0;
     const std::string desktop = envs("XDG_CURRENT_DESKTOP");
     const bool desktopIsMango = desktop.find("mango") != std::string::npos || desktop.find("Mango") != std::string::npos;
-    const std::string mangoSock = (!generic && !useNiri) ? mangoSocketPath() : std::string{};
+    const std::string mangoSock = !generic ? mangoSocketPath() : std::string{};
     const bool haveHypr = !envs("HYPRLAND_INSTANCE_SIGNATURE").empty();
-    const bool useMango = !generic && !useNiri && !mangoSock.empty() && (desktopIsMango || !haveHypr);
-    if (checkNiri) {
+    const bool useMango = !generic && !mangoSock.empty() && (desktopIsMango || !haveHypr);
+    if (checkIpc) {
         if (toggle || generic || checkLayers) {
             fprintf(stderr, "--check inspects compositor IPC only; run it without --toggle, --generic or --check-layers\n");
             return 2;
-        }
-        if (useNiri) {
-            if (!haveNiri) {
-                fprintf(stderr, "--check needs the adjacent hyprsnow-niri executable (build with WITH_NIRI=1)\n");
-                return 1;
-            }
-            execl(niri.c_str(), "hyprsnow-niri", "--check", nullptr);
-            perror("hyprsnow-niri");
-            return 1;
         }
         if (useMango) {
             g_backend = Backend::Mango;
@@ -2571,11 +2564,11 @@ int main(int argc, char** argv) {
             std::printf("clients: %zu total, %zu active\n", S.wins.size(), S.ztop.size());
             return 0;
         }
-        fprintf(stderr, "--check could not reach NIRI_SOCKET or a MangoWC socket\n");
+        fprintf(stderr, "--check could not reach a MangoWC socket\n");
         return 1;
     }
     if (useMango) g_backend = Backend::Mango;
-    else if (!generic && !useNiri && haveHypr) g_backend = Backend::Hyprland;
+    else if (!generic && haveHypr) g_backend = Backend::Hyprland;
     else g_backend = Backend::Generic;
     generic = g_backend == Backend::Generic;
     if (checkLayers) {
@@ -2621,17 +2614,6 @@ int main(int argc, char** argv) {
     sigprocmask(SIG_BLOCK, &ss, nullptr);
     signal(SIGPIPE, SIG_IGN);
     { std::ofstream pf(pidPath()); pf << getpid(); }
-    if (useNiri && haveNiri) {
-        sigprocmask(SIG_UNBLOCK, &ss, nullptr);
-        signal(SIGPIPE, SIG_DFL);
-        execl(niri.c_str(), "hyprsnow-niri", nullptr);
-        perror("hyprsnow-niri");
-        unlink(pidPath().c_str());
-        return 1;
-    }
-    if (useNiri) fprintf(stderr, "Niri backend unavailable, using simple snowfall (build with WITH_NIRI=1)\n");
-    if (!niriSocket.empty() && !useNiri && !generic)
-        fprintf(stderr, "Ignoring unreachable NIRI_SOCKET; using Hyprland IPC\n");
     if (g_backend == Backend::Hyprland) g_hyprDir = hyprDir();
     else if (g_backend == Backend::Mango) g_mangoSock = mangoSock;
     loadConfig();
@@ -2656,7 +2638,7 @@ int main(int argc, char** argv) {
     const char* modeName = g_backend == Backend::Mango ? "MangoWC interactive"
                          : g_backend == Backend::Hyprland ? "Hyprland interactive"
                          : "Wayland snowfall";
-    fprintf(stderr, "hyprsnow: %s\n", modeName);
+    fprintf(stderr, "snowy: %s\n", modeName);
     // Layer-shell gives logical sizes but no global layout. Use a virtual row.
     auto refreshOutputs = [] {
         S.mons.clear();
@@ -2748,7 +2730,7 @@ int main(int argc, char** argv) {
             }
             if (doClear && W.running) {
                 for (auto& [k, w] : S.wins) dropAll(*w);
-                fprintf(stderr, "hyprsnow: cleared snowdrifts\n");
+                fprintf(stderr, "snowy: cleared snowdrifts\n");
             }
             if (reloadMode && W.running) {
                 std::string m = readModeFile();
@@ -2762,7 +2744,7 @@ int main(int argc, char** argv) {
                 }
                 recomputeWorldBounds();
                 armTimer(anyActive());
-                fprintf(stderr, "hyprsnow: mode %s\n", cfg.mode.c_str());
+                fprintf(stderr, "snowy: mode %s\n", cfg.mode.c_str());
             }
         }
         if (ifd >= 0 && (fds[3].revents & POLLIN)) {
