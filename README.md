@@ -52,16 +52,20 @@ Add to `~/.config/mango/config.conf`:
 ```ini
 bind=SUPER+SHIFT,S,spawn,hyprsnow --toggle
 bind=SUPER+ALT,S,spawn,hyprsnow --next-mode
+bind=SUPER+CTRL,S,spawn,hyprsnow --pick-mode
+bind=SUPER+SHIFT,C,spawn,hyprsnow --clear
 ```
 
 ## Snow modes
 
-Switch modes live while running (or start directly in one):
+Switch modes live while running (with desktop notifications via `notify-send`):
 
 ```sh
 hyprsnow --list-modes      # list modes (current marked with *)
+hyprsnow --pick-mode       # open fuzzel/wofi/rofi/dmenu picker (includes clear)
 hyprsnow --mode blizzard   # switch immediately via SIGUSR1
 hyprsnow --next-mode       # cycle to the next mode
+hyprsnow --clear           # drop all snowdrifts and icicles (SIGUSR2)
 hyprsnow --current-mode    # print the active mode
 ```
 
@@ -139,14 +143,18 @@ hyprsnow --toggle
 ```ini
 bind=SUPER+SHIFT,S,spawn,hyprsnow --toggle
 bind=SUPER+ALT,S,spawn,hyprsnow --next-mode
+bind=SUPER+CTRL,S,spawn,hyprsnow --pick-mode
+bind=SUPER+SHIFT,C,spawn,hyprsnow --clear
 ```
 
 ### Режимы снега
 
 ```sh
 hyprsnow --list-modes
-hyprsnow --mode blizzard
+hyprsnow --pick-mode     # меню режимов в fuzzel (+ пункт clear)
+hyprsnow --mode blizzard # с уведомлением через notify-send
 hyprsnow --next-mode
+hyprsnow --clear         # сбросить все сугробы и сосульки
 hyprsnow --current-mode
 ```
 

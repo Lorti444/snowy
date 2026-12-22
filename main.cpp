@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -62,7 +63,7 @@ struct Config {
     float flakeSize = 1.0f;
     float maxCap = 24;       // макс. высота сугроба, px
     float topMargin = -1.f;  // < 0 => auto по каждому монитору (reserved + верхний bar из j/layers)
-    int maxParticles = 12000;
+    int maxParticles = 3500;
     int fps = 60;
     bool mouse = true;
     bool accumulate = true;  // накапливать ли сугробы на окнах
@@ -154,34 +155,34 @@ static bool applySnowMode(Config& c, const std::string& raw) {
     if (m == "gentle") {
         c.rate = 95; c.wind = 4; c.gust = 8; c.turbulence = 0.55f;
         c.reposeDeg = 31; c.cohesion = 0.65f; c.flakeSize = 1.15f;
-        c.maxCap = 16; c.accumRate = 0.20f; c.drift = 0.25f; c.icicleMaxLen = 16.f;
+        c.maxCap = 16; c.maxParticles = 1500; c.accumRate = 0.20f; c.drift = 0.25f; c.icicleMaxLen = 16.f;
         c.tintWarmth = 0.25f; c.crestGlint = 0.5f;
     } else if (m == "flurry") {
         c.rate = 320; c.wind = 10; c.gust = 18; c.turbulence = 0.9f;
         c.reposeDeg = 36; c.cohesion = 0.72f; c.flakeSize = 1.35f;
-        c.maxCap = 34; c.accumRate = 0.25f; c.maxParticles = 16000; c.drift = 0.4f;
+        c.maxCap = 34; c.maxParticles = 5500; c.accumRate = 0.25f; c.drift = 0.4f;
         c.icicleMaxLen = 24.f; c.tintWarmth = 0.1f; c.crestGlint = 0.8f;
     } else if (m == "blizzard") {
         c.rate = 420; c.wind = 95; c.gust = 120; c.turbulence = 2.2f;
         c.reposeDeg = 26; c.cohesion = 0.32f; c.flakeSize = 0.95f;
-        c.maxCap = 28; c.accumRate = 0.14f; c.maxParticles = 18000; c.drift = 2.2f;
+        c.maxCap = 28; c.maxParticles = 7500; c.accumRate = 0.14f; c.drift = 2.2f;
         c.icicleMaxLen = 28.f; c.tintWarmth = -0.65f; c.crestGlint = 0.9f;
         parseHex("#E8F4FF", c.top); parseHex("#F8FCFF", c.mid); parseHex("#B8D6F0", c.shadow);
     } else if (m == "cozy") {
         c.rate = 165; c.wind = 8; c.gust = 14; c.turbulence = 0.75f;
         c.reposeDeg = 34; c.cohesion = 0.62f; c.flakeSize = 1.22f;
-        c.maxCap = 26; c.accumRate = 0.22f; c.drift = 0.35f; c.icicleMaxLen = 26.f;
+        c.maxCap = 26; c.maxParticles = 3000; c.accumRate = 0.22f; c.drift = 0.35f; c.icicleMaxLen = 26.f;
         c.tintWarmth = 0.85f; c.crestGlint = 1.4f;
         parseHex("#FFE4C9", c.top); parseHex("#FFF8EE", c.mid); parseHex("#D8C7DA", c.shadow);
     } else if (m == "arctic") {
         c.rate = 210; c.wind = 28; c.gust = 45; c.turbulence = 1.25f;
         c.reposeDeg = 30; c.cohesion = 0.48f; c.flakeSize = 0.9f;
-        c.maxCap = 22; c.accumRate = 0.18f; c.drift = 1.35f; c.icicleMaxLen = 32.f;
+        c.maxCap = 22; c.maxParticles = 3500; c.accumRate = 0.18f; c.drift = 1.35f; c.icicleMaxLen = 32.f;
         c.tintWarmth = -0.9f; c.crestGlint = 1.55f;
         parseHex("#D8F3FF", c.top); parseHex("#F2FBFF", c.mid); parseHex("#9AC7EC", c.shadow);
     } else if (m == "powder") {
         c.rate = 80; c.wind = 10; c.gust = 15; c.turbulence = 0.6f;
-        c.flakeSize = 0.85f; c.maxCap = 4; c.accumulate = false;
+        c.flakeSize = 0.85f; c.maxCap = 4; c.maxParticles = 1200; c.accumulate = false;
         c.icicles = false; c.drift = 0.f; c.tintWarmth = 0.f; c.crestGlint = 0.3f;
     }
     return true;
@@ -2324,6 +2325,83 @@ static pid_t runningPid() {
     std::ifstream comm("/proc/" + std::to_string(pid) + "/comm"); std::string c; comm >> c;
     return ((c == "hyprsnow" || c == "hyprsnow-niri" || c == "mangosnow") && kill(pid, 0) == 0) ? pid : 0;
 }
+static const char* modeDesc(const std::string& raw) {
+    std::string m = normalizeMode(raw);
+    for (size_t i = 0; i < SNOW_MODE_COUNT; ++i) {
+        if (m == SNOW_MODES[i].name) return SNOW_MODES[i].desc;
+    }
+    return "";
+}
+static std::string parsePickedMode(const std::string& line) {
+    std::istringstream ss(line);
+    std::string tok;
+    if (!(ss >> tok)) return {};
+    if (tok == "*" && !(ss >> tok)) return {};
+    if (tok == "clear") return "clear";
+    return isValidMode(tok) ? normalizeMode(tok) : std::string{};
+}
+static void notifySnow(const std::string& title, const std::string& body) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); close(dn); }
+        execlp("notify-send", "notify-send", "-a", "Snowy", "-t", "1800", "-r", "91911",
+               title.c_str(), body.c_str(), nullptr);
+        _exit(127);
+    }
+    if (pid > 0) waitpid(pid, nullptr, 0);
+}
+static std::string pickModeWithMenu(const std::string& cur) {
+    std::string input;
+    for (size_t i = 0; i < SNOW_MODE_COUNT; ++i) {
+        input += (cur == SNOW_MODES[i].name ? "* " : "  ");
+        input += SNOW_MODES[i].name;
+        for (size_t pad = strlen(SNOW_MODES[i].name); pad < 10; ++pad) input.push_back(' ');
+        input += "— ";
+        input += SNOW_MODES[i].desc;
+        input.push_back('\n');
+    }
+    input += "  clear     — Drop all snowdrifts and icicles\n";
+
+    int inPipe[2], outPipe[2];
+    if (pipe(inPipe) != 0) return {};
+    if (pipe(outPipe) != 0) { close(inPipe[0]); close(inPipe[1]); return {}; }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(inPipe[0]); close(inPipe[1]); close(outPipe[0]); close(outPipe[1]);
+        return {};
+    }
+    if (pid == 0) {
+        dup2(inPipe[0], STDIN_FILENO);
+        dup2(outPipe[1], STDOUT_FILENO);
+        close(inPipe[0]); close(inPipe[1]); close(outPipe[0]); close(outPipe[1]);
+        execlp("fuzzel", "fuzzel", "--dmenu", "--prompt", "Snow: ", "--lines", "8", nullptr);
+        execlp("wofi", "wofi", "--dmenu", "--prompt", "Snow", nullptr);
+        execlp("rofi", "rofi", "-dmenu", "-p", "Snow", nullptr);
+        execlp("dmenu", "dmenu", "-p", "Snow:", nullptr);
+        _exit(127);
+    }
+    close(inPipe[0]); close(outPipe[1]);
+    size_t sent = 0;
+    while (sent < input.size()) {
+        ssize_t w = write(inPipe[1], input.data() + sent, input.size() - sent);
+        if (w <= 0) break;
+        sent += (size_t)w;
+    }
+    close(inPipe[1]);
+
+    std::string out;
+    char buf[512];
+    ssize_t n;
+    while ((n = read(outPipe[0], buf, sizeof buf)) > 0) out.append(buf, (size_t)n);
+    close(outPipe[0]);
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return {};
+    return parsePickedMode(out);
+}
 static bool toggleExisting() {
     pid_t pid = runningPid();
     return pid > 0 && kill(pid, SIGTERM) == 0;
@@ -2332,7 +2410,7 @@ static bool toggleExisting() {
 // ============================================================ main
 int main(int argc, char** argv) {
     bool checkLayers = false, toggle = false, generic = false, checkNiri = false;
-    bool listModes = false, nextMode = false, currentMode = false;
+    bool listModes = false, nextMode = false, currentMode = false, pickMode = false, clearSnow = false;
     std::string requestedMode;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--check")) checkNiri = true;
@@ -2341,6 +2419,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--generic")) generic = true;
         else if (!strcmp(argv[i], "--list-modes")) listModes = true;
         else if (!strcmp(argv[i], "--next-mode")) nextMode = true;
+        else if (!strcmp(argv[i], "--pick-mode")) pickMode = true;
+        else if (!strcmp(argv[i], "--clear")) clearSnow = true;
         else if (!strcmp(argv[i], "--current-mode")) currentMode = true;
         else if (!strcmp(argv[i], "--mode")) {
             if (i + 1 >= argc) { fprintf(stderr, "--mode requires a mode name (see --list-modes)\n"); return 2; }
@@ -2350,7 +2430,7 @@ int main(int argc, char** argv) {
         }
         else if (!strcmp(argv[i], "--version")) { puts("hyprsnow 0.2.0"); return 0; }
         else if (!strcmp(argv[i], "--help")) {
-            puts("hyprsnow [--toggle] [--mode <name>] [--next-mode] [--list-modes] [--current-mode] [--generic] [--check-layers] [--check] [--version]\n"
+            puts("hyprsnow [--toggle] [--mode <name>] [--next-mode] [--pick-mode] [--clear] [--list-modes] [--current-mode] [--generic] [--check-layers] [--check] [--version]\n"
                  "config: ~/.config/hyprsnow/hyprsnow.conf");
             return 0;
         }
@@ -2366,6 +2446,46 @@ int main(int argc, char** argv) {
     if (envs("XDG_RUNTIME_DIR").empty()) { fprintf(stderr, "Missing XDG_RUNTIME_DIR\n"); return 1; }
     if (currentMode) {
         std::puts(currentConfiguredMode().c_str());
+        return 0;
+    }
+    if (clearSnow) {
+        if (!requestedMode.empty() || nextMode || pickMode || toggle || generic || checkLayers || checkNiri) {
+            fprintf(stderr, "--clear cannot be combined with other mode/launch flags\n");
+            return 2;
+        }
+        pid_t pid = runningPid();
+        if (pid > 0) {
+            kill(pid, SIGUSR2);
+            notifySnow("Snowy", "Snowdrifts cleared");
+            puts("cleared");
+        } else {
+            puts("not running");
+        }
+        return 0;
+    }
+    if (pickMode) {
+        if (!requestedMode.empty() || nextMode || toggle || generic || checkLayers || checkNiri) {
+            fprintf(stderr, "--pick-mode cannot be combined with other mode/launch flags\n");
+            return 2;
+        }
+        std::string picked = pickModeWithMenu(currentConfiguredMode());
+        if (picked.empty()) return 0;
+        if (picked == "clear") {
+            pid_t pid = runningPid();
+            if (pid > 0) {
+                kill(pid, SIGUSR2);
+                notifySnow("Snowy", "Snowdrifts cleared");
+                puts("cleared");
+            } else {
+                puts("not running");
+            }
+            return 0;
+        }
+        writeModeFile(picked);
+        pid_t pid = runningPid();
+        if (pid > 0) kill(pid, SIGUSR1);
+        notifySnow("Snowy: " + picked, modeDesc(picked));
+        std::puts(picked.c_str());
         return 0;
     }
     if (!requestedMode.empty()) {
@@ -2384,6 +2504,7 @@ int main(int argc, char** argv) {
         writeModeFile(next);
         pid_t pid = runningPid();
         if (pid > 0) kill(pid, SIGUSR1);
+        notifySnow("Snowy: " + next, modeDesc(next));
         std::puts(next.c_str());
         return 0;
     }
@@ -2392,6 +2513,7 @@ int main(int argc, char** argv) {
         writeModeFile(requestedMode);
         if (pid > 0 && !toggle && !checkLayers && !checkNiri) {
             kill(pid, SIGUSR1);
+            notifySnow("Snowy: " + requestedMode, modeDesc(requestedMode));
             std::puts(requestedMode.c_str());
             return 0;
         }
@@ -2495,7 +2617,7 @@ int main(int argc, char** argv) {
         if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); close(dn); }
     }
 
-    sigset_t ss; sigemptyset(&ss); sigaddset(&ss, SIGINT); sigaddset(&ss, SIGTERM); sigaddset(&ss, SIGHUP); sigaddset(&ss, SIGUSR1);
+    sigset_t ss; sigemptyset(&ss); sigaddset(&ss, SIGINT); sigaddset(&ss, SIGTERM); sigaddset(&ss, SIGHUP); sigaddset(&ss, SIGUSR1); sigaddset(&ss, SIGUSR2);
     sigprocmask(SIG_BLOCK, &ss, nullptr);
     signal(SIGPIPE, SIG_IGN);
     { std::ofstream pf(pidPath()); pf << getpid(); }
@@ -2618,15 +2740,21 @@ int main(int argc, char** argv) {
 
         if (fds[4].revents & POLLIN) {
             signalfd_siginfo si;
-            bool reloadMode = false;
+            bool reloadMode = false, doClear = false;
             while (read(sfd, &si, sizeof si) > 0) {
                 if (si.ssi_signo == SIGUSR1) reloadMode = true;
+                else if (si.ssi_signo == SIGUSR2) doClear = true;
                 else W.running = false;
+            }
+            if (doClear && W.running) {
+                for (auto& [k, w] : S.wins) dropAll(*w);
+                fprintf(stderr, "hyprsnow: cleared snowdrifts\n");
             }
             if (reloadMode && W.running) {
                 std::string m = readModeFile();
                 if (!m.empty()) g_runtimeModeOverride = m;
                 loadConfig();
+                if ((int)S.ps.size() > cfg.maxParticles) S.ps.resize((size_t)cfg.maxParticles);
                 if (!cfg.accumulate) {
                     for (auto& [k, w] : S.wins) dropAll(*w);
                 } else if (!cfg.icicles) {
@@ -2642,6 +2770,7 @@ int main(int argc, char** argv) {
             g_runtimeModeOverride.clear();
             unlink(modeFilePath().c_str());
             loadConfig();
+            if ((int)S.ps.size() > cfg.maxParticles) S.ps.resize((size_t)cfg.maxParticles);
             if (!cfg.accumulate) {
                 for (auto& [k, w] : S.wins) dropAll(*w);
             } else if (!cfg.icicles) {
@@ -2736,14 +2865,18 @@ int main(int argc, char** argv) {
             last = tn;
             ++tick;
 
-            // IPC: j/monitors только по событиям (или редкий fallback если stream недоступен),
-            // j/layers — по событиям + ~5 Гц, j/clients — во время анимаций и ~10 Гц в покое.
+            // При живых event-stream (Hyprland socket2 / Mango watch) не спамим лишним опросом.
             bool boosted = tn < boostUntil || tn < S.geomActiveUntil;
-            bool doMons = !hasEventStream() && (tick % (cfg.fps * 2) == 0);
-            bool doLayers = (tick % std::max(1, cfg.fps / 5) == 0);
-            bool doClients = boosted || (tick % std::max(1, cfg.fps / 10) == 0);
+            bool streamAlive = hasEventStream();
+            bool doMons = !streamAlive && (tick % (cfg.fps * 2) == 0);
+            bool doLayers = (g_backend == Backend::Mango && streamAlive)
+                          ? (tick % std::max(1, cfg.fps) == 0)
+                          : (tick % std::max(1, cfg.fps / 5) == 0);
+            bool doClients = (g_backend == Backend::Mango && streamAlive)
+                           ? boosted
+                           : (boosted || (tick % std::max(1, cfg.fps / 10) == 0));
             if (!generic && (doMons || doClients || doLayers)) syncState(doMons, doClients, doLayers);
-            if (!generic && cfg.mouse) pollCursor();
+            if (!generic && cfg.mouse && (tick % std::max(1, cfg.fps / 30) == 0)) pollCursor();
 
             // Ровный шаг физики без 1-1-2 микроджиттера: при fps >= 60 ровно 1 точный шаг dtr на кадр,
             // при низком fps (> 18 мс) делится на равные подшаги для стабильности.

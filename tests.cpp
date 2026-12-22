@@ -169,10 +169,20 @@ static void modeTests() {
     assert(c.mode == "blizzard");
     assert(c.wind == 95.f);
     assert(c.drift == 2.2f);
+    assert(c.maxParticles == 7500);
     assert(c.accumRate == 0.14f);
     assert(c.fps == 30);
     assert(!c.mouse);
     assert(c.accumulate);
+
+    std::istringstream gentleCfg("mode = gentle\n");
+    Config g = parseConfig(gentleCfg);
+    assert(g.maxParticles == 1500);
+
+    assert(parsePickedMode("* blizzard   — Strong wind\n") == "blizzard");
+    assert(parsePickedMode("  clear      — Drop all snowdrifts\n") == "clear");
+    assert(parsePickedMode("  unknown    — nope\n").empty());
+    assert(parsePickedMode("").empty());
 
     std::istringstream customAccum("accum_rate = 0.10\n");
     Config ca = parseConfig(customAccum);
