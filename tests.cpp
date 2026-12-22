@@ -150,6 +150,55 @@ static void mangoTests() {
     assert(S.ztop.empty());
 }
 
+static void modeTests() {
+    assert(isValidMode("default"));
+    assert(isValidMode("gentle"));
+    assert(isValidMode("flurry"));
+    assert(isValidMode("blizzard"));
+    assert(isValidMode("cozy"));
+    assert(isValidMode("arctic"));
+    assert(isValidMode("powder"));
+    assert(isValidMode("storm") && normalizeMode("storm") == "blizzard");
+    assert(isValidMode("holiday") && normalizeMode("holiday") == "cozy");
+    assert(!isValidMode("tropical"));
+    assert(nextModeName("default") == "gentle");
+    assert(nextModeName("powder") == "default");
+
+    std::istringstream blizzardCfg("mode = blizzard\nfps = 30\nmouse = false\n");
+    Config c = parseConfig(blizzardCfg);
+    assert(c.mode == "blizzard");
+    assert(c.wind == 95.f);
+    assert(c.drift == 2.2f);
+    assert(c.fps == 30);
+    assert(!c.mouse);
+    assert(c.accumulate);
+
+    std::istringstream powderCfg("mode = powder\n");
+    Config p = parseConfig(powderCfg);
+    assert(p.mode == "powder");
+    assert(!p.accumulate);
+    assert(!p.icicles);
+
+    // Runtime mode override preserves hardware/WM options
+    applySnowMode(c, "cozy");
+    assert(c.mode == "cozy");
+    assert(c.fps == 30);
+    assert(!c.mouse);
+    assert(c.accumulate);
+    assert(c.tintWarmth == 0.85f);
+
+    // accumulate = false prevents snow piling up on windows
+    cfg = p;
+    S.ztop.clear();
+    Win w;
+    applyGeometry(w, 0, 100, 400, 300, false, 0);
+    S.ztop.push_back(&w);
+    Particle pt{100, 102, 0, 40, 2, 1, 0, 1, FLAKE, 1, 0, 0, 0};
+    assert(!collide(pt, 95));
+    assert(std::all_of(w.h_.begin(), w.h_.end(), [](float h) { return h == 0.f; }));
+    cfg = Config{};
+}
+
 static void pidPathTests() {
     const std::filesystem::path runtime("/run/user/1000");
     const auto expected = pidPathFor(runtime, "wayland-0");
@@ -164,5 +213,6 @@ int main() {
     layerTests();
     physicsTests();
     mangoTests();
-    puts("Niri socket, MangoWC, layer, config and snow physics tests passed");
+    modeTests();
+    puts("Niri socket, MangoWC, modes, layer, config and snow physics tests passed");
 }

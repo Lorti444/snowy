@@ -84,6 +84,19 @@ max_particles = 3000
 mouse = false
 ~~~
 
+### Snow modes
+
+Switch presets on the fly via CLI or `mode = <name>` in `hyprsnow.conf`:
+
+~~~sh
+hyprsnow --list-modes
+hyprsnow --mode blizzard   # switches live if already running
+hyprsnow --next-mode       # cycles modes (great for a keybind)
+hyprsnow --current-mode
+~~~
+
+Available modes: `default`, `gentle` (`calm`/`light`), `flurry` (`heavy`), `blizzard` (`storm`), `cozy` (`holiday`/`christmas`), `arctic` (`frost`), and `powder` (`minimal`, no snowdrifts or icicles). Explicit settings below `mode = ...` in the config override the preset, and live switching preserves `fps`, `mouse`, `top_margin`, and `ignore_layers`.
+
 ## Установка
 
 На Arch Linux распакуйте [архив с исходниками](https://github.com/tocendence-source/hyprsnow/archive/refs/heads/main.zip) и выполните в папке с `PKGBUILD`:

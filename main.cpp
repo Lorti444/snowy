@@ -51,6 +51,7 @@ static std::string envs(const char* k, const char* d = "") { const char* v = get
 
 // ============================================================ config (hot reload via inotify)
 struct Config {
+    std::string mode = "default";
     std::vector<std::string> ignoredLayers;
     float rate = 190;        // снежинок/сек на мегапиксель
     float wind = 14;         // базовый ветер, px/s
@@ -64,6 +65,7 @@ struct Config {
     int maxParticles = 12000;
     int fps = 60;
     bool mouse = true;
+    bool accumulate = true;  // накапливать ли сугробы на окнах
     // Новогодние и физические опции
     bool icicles = true;       // полупрозрачные сосульки вдоль скруглённых краёв окон
     float icicleMaxLen = 22.f; // макс. длина сосульки, px
@@ -75,6 +77,22 @@ struct Config {
     float shadow[3] = {0.863f, 0.933f, 1.f}; // #DCEEFF
 };
 static Config cfg;
+
+struct SnowModeInfo {
+    const char* name;
+    const char* desc;
+};
+static const SnowModeInfo SNOW_MODES[] = {
+    {"default",  "Balanced winter snowfall (classic defaults)"},
+    {"gentle",   "Calm light snow, soft large flakes, low wind"},
+    {"flurry",   "Dense fluffy snowfall with tall snowdrifts"},
+    {"blizzard", "Strong wind, gusts, turbulence and heavy drift"},
+    {"cozy",     "Warm golden-pastel evening snow with bright glint"},
+    {"arctic",   "Cold crystalline frost with long icicles and sparkle"},
+    {"powder",   "Minimal ambient snowfall without drifts or icicles"},
+};
+static constexpr size_t SNOW_MODE_COUNT = sizeof(SNOW_MODES) / sizeof(SNOW_MODES[0]);
+
 static std::string cfgDir() {
     std::string x = envs("XDG_CONFIG_HOME");
     if (x.empty()) x = envs("HOME") + "/.config";
@@ -92,6 +110,80 @@ static bool parseHex(const std::string& s, float out[3]) {
 static bool parseBool(const std::string& v) {
     return v == "true" || v == "1" || v == "yes" || v == "on";
 }
+static std::string normalizeMode(const std::string& raw) {
+    std::string m = raw;
+    for (char& ch : m) ch = (char)std::tolower((unsigned char)ch);
+    if (m == "normal" || m == "classic") return "default";
+    if (m == "light" || m == "calm") return "gentle";
+    if (m == "heavy" || m == "squall") return "flurry";
+    if (m == "storm") return "blizzard";
+    if (m == "christmas" || m == "holiday") return "cozy";
+    if (m == "frost" || m == "ice") return "arctic";
+    if (m == "ambient" || m == "minimal") return "powder";
+    return m;
+}
+static bool isValidMode(const std::string& raw) {
+    std::string m = normalizeMode(raw);
+    for (size_t i = 0; i < SNOW_MODE_COUNT; ++i) {
+        if (m == SNOW_MODES[i].name) return true;
+    }
+    return false;
+}
+static std::string nextModeName(const std::string& cur) {
+    std::string m = normalizeMode(cur);
+    for (size_t i = 0; i < SNOW_MODE_COUNT; ++i) {
+        if (m == SNOW_MODES[i].name) return SNOW_MODES[(i + 1) % SNOW_MODE_COUNT].name;
+    }
+    return SNOW_MODES[0].name;
+}
+static bool applySnowMode(Config& c, const std::string& raw) {
+    std::string m = normalizeMode(raw);
+    if (!isValidMode(m)) return false;
+    c.mode = m;
+    // Reset visual/physics fields to defaults first, preserving fps/mouse/topMargin/ignoredLayers.
+    Config d;
+    c.rate = d.rate; c.wind = d.wind; c.gust = d.gust; c.turbulence = d.turbulence;
+    c.reposeDeg = d.reposeDeg; c.cohesion = d.cohesion; c.flakeSize = d.flakeSize;
+    c.maxCap = d.maxCap; c.maxParticles = d.maxParticles; c.accumulate = d.accumulate;
+    c.icicles = d.icicles; c.icicleMaxLen = d.icicleMaxLen; c.drift = d.drift;
+    c.tintWarmth = d.tintWarmth; c.crestGlint = d.crestGlint;
+    for (int i = 0; i < 3; ++i) { c.top[i] = d.top[i]; c.mid[i] = d.mid[i]; c.shadow[i] = d.shadow[i]; }
+
+    if (m == "gentle") {
+        c.rate = 95; c.wind = 4; c.gust = 8; c.turbulence = 0.55f;
+        c.reposeDeg = 31; c.cohesion = 0.65f; c.flakeSize = 1.15f;
+        c.maxCap = 16; c.drift = 0.25f; c.icicleMaxLen = 16.f;
+        c.tintWarmth = 0.25f; c.crestGlint = 0.5f;
+    } else if (m == "flurry") {
+        c.rate = 320; c.wind = 10; c.gust = 18; c.turbulence = 0.9f;
+        c.reposeDeg = 36; c.cohesion = 0.72f; c.flakeSize = 1.35f;
+        c.maxCap = 34; c.maxParticles = 16000; c.drift = 0.4f;
+        c.icicleMaxLen = 24.f; c.tintWarmth = 0.1f; c.crestGlint = 0.8f;
+    } else if (m == "blizzard") {
+        c.rate = 420; c.wind = 95; c.gust = 120; c.turbulence = 2.2f;
+        c.reposeDeg = 26; c.cohesion = 0.32f; c.flakeSize = 0.95f;
+        c.maxCap = 28; c.maxParticles = 18000; c.drift = 2.2f;
+        c.icicleMaxLen = 28.f; c.tintWarmth = -0.65f; c.crestGlint = 0.9f;
+        parseHex("#E8F4FF", c.top); parseHex("#F8FCFF", c.mid); parseHex("#B8D6F0", c.shadow);
+    } else if (m == "cozy") {
+        c.rate = 165; c.wind = 8; c.gust = 14; c.turbulence = 0.75f;
+        c.reposeDeg = 34; c.cohesion = 0.62f; c.flakeSize = 1.22f;
+        c.maxCap = 26; c.drift = 0.35f; c.icicleMaxLen = 26.f;
+        c.tintWarmth = 0.85f; c.crestGlint = 1.4f;
+        parseHex("#FFE4C9", c.top); parseHex("#FFF8EE", c.mid); parseHex("#D8C7DA", c.shadow);
+    } else if (m == "arctic") {
+        c.rate = 210; c.wind = 28; c.gust = 45; c.turbulence = 1.25f;
+        c.reposeDeg = 30; c.cohesion = 0.48f; c.flakeSize = 0.9f;
+        c.maxCap = 22; c.drift = 1.35f; c.icicleMaxLen = 32.f;
+        c.tintWarmth = -0.9f; c.crestGlint = 1.55f;
+        parseHex("#D8F3FF", c.top); parseHex("#F2FBFF", c.mid); parseHex("#9AC7EC", c.shadow);
+    } else if (m == "powder") {
+        c.rate = 80; c.wind = 10; c.gust = 15; c.turbulence = 0.6f;
+        c.flakeSize = 0.85f; c.maxCap = 4; c.accumulate = false;
+        c.icicles = false; c.drift = 0.f; c.tintWarmth = 0.f; c.crestGlint = 0.3f;
+    }
+    return true;
+}
 static Config parseConfig(std::istream& f) {
     Config c;
     std::string line;
@@ -108,6 +200,10 @@ static Config parseConfig(std::istream& f) {
         };
         std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
         if (k.empty() || v.empty()) continue;
+        if (k == "mode") {
+            applySnowMode(c, v);
+            continue;
+        }
         if (k == "ignore_layers") {
             std::istringstream list(v);
             std::string rule;
@@ -132,6 +228,7 @@ static Config parseConfig(std::istream& f) {
         else if (k == "max_particles") c.maxParticles = std::clamp(atoi(v.c_str()), 200, 50000);
         else if (k == "fps") c.fps = std::clamp(atoi(v.c_str()), 30, 240);
         else if (k == "mouse") c.mouse = parseBool(v);
+        else if (k == "accumulate") c.accumulate = parseBool(v);
         else if (k == "icicles") c.icicles = parseBool(v);
         else if (k == "icicle_max_len") c.icicleMaxLen = clampf(fv, 6, 60);
         else if (k == "drift") c.drift = clampf(fv, 0, 2.5f);
@@ -144,9 +241,11 @@ static Config parseConfig(std::istream& f) {
     return c;
 }
 
+static std::string g_runtimeModeOverride;
 static void loadConfig() {
     std::ifstream file(cfgDir() + "/hyprsnow.conf");
     cfg = parseConfig(file);
+    if (!g_runtimeModeOverride.empty()) applySnowMode(cfg, g_runtimeModeOverride);
 }
 
 // ============================================================ minimal JSON
@@ -759,6 +858,7 @@ static void deposit(Win& w, int i, float mass, float r) {
     }
 }
 static bool collide(Particle& p, float oy) {
+    if (!cfg.accumulate) return false;
     for (Win* w : S.ztop) {
         if (p.x < w->x || p.x >= w->x + w->w) continue;
         int i = (int)((p.x - w->origin) / CELL);
@@ -2179,18 +2279,41 @@ static void renderOutput(Output& o, const Mon* m) {
     o.cleared = paused;
 }
 
-// ============================================================ PID / toggle
-static std::string pidPathFor(const std::filesystem::path& runtime, const std::string& display) {
+// ============================================================ PID / toggle / mode state
+static std::string runtimePathFor(const std::filesystem::path& runtime, const std::string& display, const char* ext) {
     const auto socket = (runtime / (display.empty() ? "wayland-0" : display)).lexically_normal().native();
     uint64_t key = 14695981039346656037ULL;
     for (unsigned char c : socket) {
         key ^= c;
         key *= 1099511628211ULL;
     }
-    return (runtime / ("hyprsnow-" + std::to_string(key) + ".pid")).string();
+    return (runtime / ("hyprsnow-" + std::to_string(key) + ext)).string();
+}
+static std::string pidPathFor(const std::filesystem::path& runtime, const std::string& display) {
+    return runtimePathFor(runtime, display, ".pid");
 }
 static std::string pidPath() {
     return pidPathFor(envs("XDG_RUNTIME_DIR", "/tmp"), envs("WAYLAND_DISPLAY"));
+}
+static std::string modeFilePath() {
+    return runtimePathFor(envs("XDG_RUNTIME_DIR", "/tmp"), envs("WAYLAND_DISPLAY"), ".mode");
+}
+static std::string readModeFile() {
+    std::ifstream f(modeFilePath());
+    std::string m;
+    f >> m;
+    return isValidMode(m) ? normalizeMode(m) : std::string{};
+}
+static void writeModeFile(const std::string& m) {
+    std::ofstream f(modeFilePath());
+    if (f.good()) f << normalizeMode(m) << '\n';
+}
+static std::string currentConfiguredMode() {
+    std::string m = readModeFile();
+    if (!m.empty()) return m;
+    std::ifstream file(cfgDir() + "/hyprsnow.conf");
+    Config c = parseConfig(file);
+    return c.mode;
 }
 static pid_t runningPid() {
     std::ifstream f(pidPath()); pid_t pid = 0; f >> pid;
@@ -2206,16 +2329,71 @@ static bool toggleExisting() {
 // ============================================================ main
 int main(int argc, char** argv) {
     bool checkLayers = false, toggle = false, generic = false, checkNiri = false;
+    bool listModes = false, nextMode = false, currentMode = false;
+    std::string requestedMode;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--check")) checkNiri = true;
         else if (!strcmp(argv[i], "--check-layers")) checkLayers = true;
         else if (!strcmp(argv[i], "--toggle")) toggle = true;
         else if (!strcmp(argv[i], "--generic")) generic = true;
+        else if (!strcmp(argv[i], "--list-modes")) listModes = true;
+        else if (!strcmp(argv[i], "--next-mode")) nextMode = true;
+        else if (!strcmp(argv[i], "--current-mode")) currentMode = true;
+        else if (!strcmp(argv[i], "--mode")) {
+            if (i + 1 >= argc) { fprintf(stderr, "--mode requires a mode name (see --list-modes)\n"); return 2; }
+            requestedMode = argv[++i];
+        } else if (!strncmp(argv[i], "--mode=", 7)) {
+            requestedMode = argv[i] + 7;
+        }
         else if (!strcmp(argv[i], "--version")) { puts("hyprsnow 0.2.0"); return 0; }
-        else if (!strcmp(argv[i], "--help")) { puts("hyprsnow [--toggle] [--generic] [--check-layers] [--check] [--version]\nconfig: ~/.config/hyprsnow/hyprsnow.conf"); return 0; }
+        else if (!strcmp(argv[i], "--help")) {
+            puts("hyprsnow [--toggle] [--mode <name>] [--next-mode] [--list-modes] [--current-mode] [--generic] [--check-layers] [--check] [--version]\n"
+                 "config: ~/.config/hyprsnow/hyprsnow.conf");
+            return 0;
+        }
         else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return 2; }
     }
+    if (listModes) {
+        std::string cur = envs("XDG_RUNTIME_DIR").empty() ? "default" : currentConfiguredMode();
+        for (size_t i = 0; i < SNOW_MODE_COUNT; ++i) {
+            std::printf("%s %-10s %s\n", cur == SNOW_MODES[i].name ? "*" : " ", SNOW_MODES[i].name, SNOW_MODES[i].desc);
+        }
+        return 0;
+    }
     if (envs("XDG_RUNTIME_DIR").empty()) { fprintf(stderr, "Missing XDG_RUNTIME_DIR\n"); return 1; }
+    if (currentMode) {
+        std::puts(currentConfiguredMode().c_str());
+        return 0;
+    }
+    if (!requestedMode.empty()) {
+        if (!isValidMode(requestedMode)) {
+            fprintf(stderr, "Unknown snow mode: %s (see --list-modes)\n", requestedMode.c_str());
+            return 2;
+        }
+        requestedMode = normalizeMode(requestedMode);
+    }
+    if (nextMode) {
+        if (!requestedMode.empty() || toggle || generic || checkLayers || checkNiri) {
+            fprintf(stderr, "--next-mode cannot be combined with other mode/launch flags\n");
+            return 2;
+        }
+        std::string next = nextModeName(currentConfiguredMode());
+        writeModeFile(next);
+        pid_t pid = runningPid();
+        if (pid > 0) kill(pid, SIGUSR1);
+        std::puts(next.c_str());
+        return 0;
+    }
+    if (!requestedMode.empty()) {
+        pid_t pid = runningPid();
+        writeModeFile(requestedMode);
+        if (pid > 0 && !toggle && !checkLayers && !checkNiri) {
+            kill(pid, SIGUSR1);
+            std::puts(requestedMode.c_str());
+            return 0;
+        }
+        g_runtimeModeOverride = requestedMode;
+    }
     std::error_code ec;
     const auto niri = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "hyprsnow-niri";
     const std::string niriSocket = envs("NIRI_SOCKET");
@@ -2314,8 +2492,13 @@ int main(int argc, char** argv) {
         if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); close(dn); }
     }
 
+    sigset_t ss; sigemptyset(&ss); sigaddset(&ss, SIGINT); sigaddset(&ss, SIGTERM); sigaddset(&ss, SIGHUP); sigaddset(&ss, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &ss, nullptr);
+    signal(SIGPIPE, SIG_IGN);
     { std::ofstream pf(pidPath()); pf << getpid(); }
     if (useNiri && haveNiri) {
+        sigprocmask(SIG_UNBLOCK, &ss, nullptr);
+        signal(SIGPIPE, SIG_DFL);
         execl(niri.c_str(), "hyprsnow-niri", nullptr);
         perror("hyprsnow-niri");
         unlink(pidPath().c_str());
@@ -2369,9 +2552,6 @@ int main(int argc, char** argv) {
     };
     if (generic) refreshOutputs();
 
-    sigset_t ss; sigemptyset(&ss); sigaddset(&ss, SIGINT); sigaddset(&ss, SIGTERM); sigaddset(&ss, SIGHUP);
-    sigprocmask(SIG_BLOCK, &ss, nullptr);
-    signal(SIGPIPE, SIG_IGN);
     int sfd = signalfd(-1, &ss, SFD_CLOEXEC | SFD_NONBLOCK);
     int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     int efd = g_backend == Backend::Hyprland ? connectUnix(g_hyprDir + "/.socket2.sock") : -1;
@@ -2433,10 +2613,37 @@ int main(int argc, char** argv) {
         if (wl_display_dispatch_pending(W.dpy) < 0) break;
         if (fds[0].revents & (POLLERR | POLLHUP)) break;
 
-        if (fds[4].revents & POLLIN) { signalfd_siginfo si; while (read(sfd, &si, sizeof si) > 0) {} W.running = false; }
+        if (fds[4].revents & POLLIN) {
+            signalfd_siginfo si;
+            bool reloadMode = false;
+            while (read(sfd, &si, sizeof si) > 0) {
+                if (si.ssi_signo == SIGUSR1) reloadMode = true;
+                else W.running = false;
+            }
+            if (reloadMode && W.running) {
+                std::string m = readModeFile();
+                if (!m.empty()) g_runtimeModeOverride = m;
+                loadConfig();
+                if (!cfg.accumulate) {
+                    for (auto& [k, w] : S.wins) dropAll(*w);
+                } else if (!cfg.icicles) {
+                    for (auto& [k, w] : S.wins) dropIcicles(*w, 0.f, 0.f, 1.f);
+                }
+                recomputeWorldBounds();
+                armTimer(anyActive());
+                fprintf(stderr, "hyprsnow: mode %s\n", cfg.mode.c_str());
+            }
+        }
         if (ifd >= 0 && (fds[3].revents & POLLIN)) {
             char b[4096]; while (read(ifd, b, sizeof b) > 0) {}
+            g_runtimeModeOverride.clear();
+            unlink(modeFilePath().c_str());
             loadConfig();
+            if (!cfg.accumulate) {
+                for (auto& [k, w] : S.wins) dropAll(*w);
+            } else if (!cfg.icicles) {
+                for (auto& [k, w] : S.wins) dropIcicles(*w, 0.f, 0.f, 1.f);
+            }
             if (g_backend == Backend::Mango) syncMangoConfig();
             recomputeWorldBounds();
             armTimer(anyActive());
@@ -2564,5 +2771,6 @@ int main(int argc, char** argv) {
     wl_display_disconnect(W.dpy);
     for (int fd : {tfd, sfd, efd, mfdClients, mfdMons, ifd}) if (fd >= 0) close(fd);
     unlink(pidPath().c_str());
+    unlink(modeFilePath().c_str());
     return 0;
 }
