@@ -66,6 +66,7 @@ struct Config {
     int fps = 60;
     bool mouse = true;
     bool accumulate = true;  // накапливать ли сугробы на окнах
+    float accumRate = 0.22f; // скорость накопления от падающих снежинок (множитель массы)
     // Новогодние и физические опции
     bool icicles = true;       // полупрозрачные сосульки вдоль скруглённых краёв окон
     float icicleMaxLen = 22.f; // макс. длина сосульки, px
@@ -145,6 +146,7 @@ static bool applySnowMode(Config& c, const std::string& raw) {
     c.rate = d.rate; c.wind = d.wind; c.gust = d.gust; c.turbulence = d.turbulence;
     c.reposeDeg = d.reposeDeg; c.cohesion = d.cohesion; c.flakeSize = d.flakeSize;
     c.maxCap = d.maxCap; c.maxParticles = d.maxParticles; c.accumulate = d.accumulate;
+    c.accumRate = d.accumRate;
     c.icicles = d.icicles; c.icicleMaxLen = d.icicleMaxLen; c.drift = d.drift;
     c.tintWarmth = d.tintWarmth; c.crestGlint = d.crestGlint;
     for (int i = 0; i < 3; ++i) { c.top[i] = d.top[i]; c.mid[i] = d.mid[i]; c.shadow[i] = d.shadow[i]; }
@@ -152,29 +154,29 @@ static bool applySnowMode(Config& c, const std::string& raw) {
     if (m == "gentle") {
         c.rate = 95; c.wind = 4; c.gust = 8; c.turbulence = 0.55f;
         c.reposeDeg = 31; c.cohesion = 0.65f; c.flakeSize = 1.15f;
-        c.maxCap = 16; c.drift = 0.25f; c.icicleMaxLen = 16.f;
+        c.maxCap = 16; c.accumRate = 0.20f; c.drift = 0.25f; c.icicleMaxLen = 16.f;
         c.tintWarmth = 0.25f; c.crestGlint = 0.5f;
     } else if (m == "flurry") {
         c.rate = 320; c.wind = 10; c.gust = 18; c.turbulence = 0.9f;
         c.reposeDeg = 36; c.cohesion = 0.72f; c.flakeSize = 1.35f;
-        c.maxCap = 34; c.maxParticles = 16000; c.drift = 0.4f;
+        c.maxCap = 34; c.accumRate = 0.25f; c.maxParticles = 16000; c.drift = 0.4f;
         c.icicleMaxLen = 24.f; c.tintWarmth = 0.1f; c.crestGlint = 0.8f;
     } else if (m == "blizzard") {
         c.rate = 420; c.wind = 95; c.gust = 120; c.turbulence = 2.2f;
         c.reposeDeg = 26; c.cohesion = 0.32f; c.flakeSize = 0.95f;
-        c.maxCap = 28; c.maxParticles = 18000; c.drift = 2.2f;
+        c.maxCap = 28; c.accumRate = 0.14f; c.maxParticles = 18000; c.drift = 2.2f;
         c.icicleMaxLen = 28.f; c.tintWarmth = -0.65f; c.crestGlint = 0.9f;
         parseHex("#E8F4FF", c.top); parseHex("#F8FCFF", c.mid); parseHex("#B8D6F0", c.shadow);
     } else if (m == "cozy") {
         c.rate = 165; c.wind = 8; c.gust = 14; c.turbulence = 0.75f;
         c.reposeDeg = 34; c.cohesion = 0.62f; c.flakeSize = 1.22f;
-        c.maxCap = 26; c.drift = 0.35f; c.icicleMaxLen = 26.f;
+        c.maxCap = 26; c.accumRate = 0.22f; c.drift = 0.35f; c.icicleMaxLen = 26.f;
         c.tintWarmth = 0.85f; c.crestGlint = 1.4f;
         parseHex("#FFE4C9", c.top); parseHex("#FFF8EE", c.mid); parseHex("#D8C7DA", c.shadow);
     } else if (m == "arctic") {
         c.rate = 210; c.wind = 28; c.gust = 45; c.turbulence = 1.25f;
         c.reposeDeg = 30; c.cohesion = 0.48f; c.flakeSize = 0.9f;
-        c.maxCap = 22; c.drift = 1.35f; c.icicleMaxLen = 32.f;
+        c.maxCap = 22; c.accumRate = 0.18f; c.drift = 1.35f; c.icicleMaxLen = 32.f;
         c.tintWarmth = -0.9f; c.crestGlint = 1.55f;
         parseHex("#D8F3FF", c.top); parseHex("#F2FBFF", c.mid); parseHex("#9AC7EC", c.shadow);
     } else if (m == "powder") {
@@ -229,6 +231,7 @@ static Config parseConfig(std::istream& f) {
         else if (k == "fps") c.fps = std::clamp(atoi(v.c_str()), 30, 240);
         else if (k == "mouse") c.mouse = parseBool(v);
         else if (k == "accumulate") c.accumulate = parseBool(v);
+        else if (k == "accum_rate") c.accumRate = clampf(fv, 0.f, 3.f);
         else if (k == "icicles") c.icicles = parseBool(v);
         else if (k == "icicle_max_len") c.icicleMaxLen = clampf(fv, 6, 60);
         else if (k == "drift") c.drift = clampf(fv, 0, 2.5f);
@@ -889,7 +892,7 @@ static bool collide(Particle& p, float oy) {
                 // осколок сосульки разбивается в искристую пыль
                 emitDustPuff(p.x, s - 1.f, p.vx * 0.2f, -25.f, 3, 2.5f, 0.1f);
             } else {
-                deposit(*w, i, p.m, p.r);
+                deposit(*w, i, p.m * cfg.accumRate, p.r);
             }
             return true;
         }

@@ -169,9 +169,14 @@ static void modeTests() {
     assert(c.mode == "blizzard");
     assert(c.wind == 95.f);
     assert(c.drift == 2.2f);
+    assert(c.accumRate == 0.14f);
     assert(c.fps == 30);
     assert(!c.mouse);
     assert(c.accumulate);
+
+    std::istringstream customAccum("accum_rate = 0.10\n");
+    Config ca = parseConfig(customAccum);
+    assert(ca.accumRate == 0.10f);
 
     std::istringstream powderCfg("mode = powder\n");
     Config p = parseConfig(powderCfg);
