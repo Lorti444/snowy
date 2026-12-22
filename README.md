@@ -50,6 +50,7 @@ On Hyprland, run `hyprsnow --check-layers` to see which top and overlay surfaces
 | Session | Behaviour |
 | --- | --- |
 | Hyprland | Window accumulation, icicles, cursor interaction, workspace tracking and fullscreen pause via Hyprland IPC |
+| MangoWC | Window accumulation, icicles, cursor interaction, tag tracking, auto top-bar margin and fullscreen pause via MangoWC IPC (`watch`/`get` over `MANGO_INSTANCE_SIGNATURE`) |
 | Niri with Rust backend | Accumulation, icicles, scrolling, tiling and fullscreen pause. No cursor plowing. |
 | KDE Plasma Wayland, Sway and other layer-shell compositors | Experimental snowfall only. No window or pointer tracking and no automatic fullscreen pause |
 | X11 or Wayland without zwlr_layer_shell_v1 | Unsupported |

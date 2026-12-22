@@ -217,7 +217,10 @@ struct JP {
 };
 static J parseJson(const std::string& s) { JP jp{s.data(), s.data() + s.size()}; return jp.parse(); }
 
-// ============================================================ Hyprland IPC
+// ============================================================ IPC helpers
+enum class Backend { Generic, Hyprland, Mango };
+static Backend g_backend = Backend::Generic;
+
 static std::string hyprDir() {
     std::string sig = envs("HYPRLAND_INSTANCE_SIGNATURE");
     std::string rt = envs("XDG_RUNTIME_DIR", "/tmp");
@@ -227,17 +230,25 @@ static std::string hyprDir() {
     return d;
 }
 static std::string g_hyprDir;
+static std::string g_mangoSock;
+static float g_mangoGapOuterV = 0.f;
+static std::unordered_set<std::string> g_mangoTopLayerMons;
+static int g_mangoFocusSeq = 0;
+static std::string g_mangoPrevFocusedId;
+
 static int connectUnix(const std::string& path) {
+    sockaddr_un a{};
+    if (path.empty() || path.size() >= sizeof(a.sun_path)) return -1;
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
-    sockaddr_un a{}; a.sun_family = AF_UNIX;
-    strncpy(a.sun_path, path.c_str(), sizeof(a.sun_path) - 1);
+    a.sun_family = AF_UNIX;
+    memcpy(a.sun_path, path.c_str(), path.size() + 1);
     if (connect(fd, (sockaddr*)&a, sizeof a) < 0) { close(fd); return -1; }
     return fd;
 }
-// A stale NIRI_SOCKET inherited from an old graphical session must not
+// A stale socket inherited from an old graphical session must not
 // override the compositor we can actually use. Do not wait on a full backlog.
-static bool niriSocketReachable(const std::string& path) {
+static bool unixSocketReachable(const std::string& path) {
     sockaddr_un addr{};
     if (path.empty() || path.size() >= sizeof(addr.sun_path)) return false;
     const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -249,6 +260,24 @@ static bool niriSocketReachable(const std::string& path) {
     close(fd);
     return result == 0 || error == EAGAIN || error == EINPROGRESS;
 }
+static bool niriSocketReachable(const std::string& path) {
+    return unixSocketReachable(path);
+}
+static std::string mangoSocketPath() {
+    std::string sig = envs("MANGO_INSTANCE_SIGNATURE");
+    if (!sig.empty() && unixSocketReachable(sig)) return sig;
+    std::string rt = envs("XDG_RUNTIME_DIR");
+    if (rt.empty()) return {};
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(rt, ec)) {
+        std::string name = entry.path().filename().string();
+        if (name.rfind("mango-", 0) == 0 && name.size() > 5 && name.compare(name.size() - 5, 5, ".sock") == 0) {
+            std::string p = entry.path().string();
+            if (unixSocketReachable(p)) return p;
+        }
+    }
+    return {};
+}
 static std::string hyprReq(const std::string& cmd) {
     int fd = connectUnix(g_hyprDir + "/.socket.sock");
     if (fd < 0) return {};
@@ -257,6 +286,40 @@ static std::string hyprReq(const std::string& cmd) {
     while ((n = read(fd, buf, sizeof buf)) > 0) out.append(buf, (size_t)n);
     close(fd);
     return out;
+}
+static std::string mangoReq(const std::string& cmd) {
+    if (g_mangoSock.empty()) return {};
+    int fd = connectUnix(g_mangoSock);
+    if (fd < 0) return {};
+    std::string line = cmd;
+    if (line.empty() || line.back() != '\n') line.push_back('\n');
+    size_t sent = 0;
+    while (sent < line.size()) {
+        ssize_t w = write(fd, line.data() + sent, line.size() - sent);
+        if (w <= 0) { close(fd); return {}; }
+        sent += (size_t)w;
+    }
+    std::string out; char buf[16384];
+    for (;;) {
+        pollfd pfd{fd, POLLIN, 0};
+        if (poll(&pfd, 1, 200) <= 0) break;
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n <= 0) break;
+        out.append(buf, (size_t)n);
+        auto nl = out.find('\n');
+        if (nl != std::string::npos) { out.resize(nl); break; }
+    }
+    close(fd);
+    return out;
+}
+static int openMangoWatch(const char* cmd) {
+    if (g_mangoSock.empty()) return -1;
+    int fd = connectUnix(g_mangoSock);
+    if (fd < 0) return -1;
+    std::string line = std::string(cmd) + "\n";
+    if (write(fd, line.data(), line.size()) != (ssize_t)line.size()) { close(fd); return -1; }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    return fd;
 }
 
 // ============================================================ noise / wind field
@@ -1287,17 +1350,7 @@ static void syncClients() {
     std::sort(S.ztop.begin(), S.ztop.end(), [](Win* a, Win* b) { return a->z() > b->z(); });
 }
 
-static void syncState(bool mons, bool clients, bool layers) {
-    if (mons) syncMonitors();
-    if (layers) syncLayers();
-    if (clients) syncClients();
-}
-static void syncRounding() {
-    J j = parseJson(hyprReq("j/getoption decoration:rounding"));
-    if (j["int"].t == J::Num) S.rounding = (float)j["int"].num();
-}
-static void pollCursor() {
-    J j = parseJson(hyprReq("j/cursorpos"));
+static void pollCursorFromJson(const J& j) {
     if (j["x"].t != J::Num) { S.cursorValid = false; return; }
     double tn = nowSec();
     float x = (float)j["x"].num(), y = (float)j["y"].num();
@@ -1313,6 +1366,204 @@ static void pollCursor() {
         }
     }
     S.cx = x; S.cy = y; S.tCursor = tn; S.cursorValid = true;
+}
+
+// ============================================================ MangoWC state sync
+static void parseMangoConfigStream(std::istream& f) {
+    float radius = 0.f;
+    float gapV = 0.f;
+    std::string line;
+    auto trim = [](std::string s) {
+        size_t a = s.find_first_not_of(" \t\r\n");
+        if (a == std::string::npos) return std::string{};
+        size_t b = s.find_last_not_of(" \t\r\n");
+        return s.substr(a, b - a + 1);
+    };
+    while (std::getline(f, line)) {
+        auto hash = line.find('#');
+        if (hash != std::string::npos) line = line.substr(0, hash);
+        auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+        if (k == "border_radius") radius = clampf((float)atof(v.c_str()), 0.f, 80.f);
+        else if (k == "gap_outer_vertical") gapV = clampf((float)atof(v.c_str()), 0.f, 200.f);
+    }
+    S.rounding = radius;
+    g_mangoGapOuterV = gapV;
+}
+static void syncMangoConfig() {
+    std::string x = envs("XDG_CONFIG_HOME");
+    if (x.empty()) x = envs("HOME") + "/.config";
+    std::ifstream file(x + "/mango/config.conf");
+    if (file.good()) parseMangoConfigStream(file);
+    else { S.rounding = 0.f; g_mangoGapOuterV = 0.f; }
+}
+static void applyMangoMonitors(const J& root) {
+    const J& arr = root["monitors"];
+    if (arr.t != J::Arr) return;
+    std::unordered_map<std::string, std::pair<bool, float>> prev;
+    for (const auto& mo : S.mons) prev[mo.name] = {mo.fullscreen, mo.topBarH};
+    std::vector<Mon> mons;
+    for (const auto& e : arr.a) {
+        Mon mo;
+        mo.name = e["name"].s;
+        if (mo.name.empty()) continue;
+        mo.scale = e["scale"].t == J::Num ? std::max(0.25f, (float)e["scale"].num()) : 1.f;
+        float w = (float)e["width"].num(), h = (float)e["height"].num();
+        if (e["transform"].t == J::Str &&
+            (e["transform"].s.find("90") != std::string::npos || e["transform"].s.find("270") != std::string::npos)) {
+            std::swap(w, h);
+        }
+        mo.x = (float)e["x"].num(); mo.y = (float)e["y"].num();
+        mo.w = w; mo.h = h;
+        mo.dpms = e["active"].t == J::Bool ? e["active"].b : true;
+        if (e["active_tags"].t == J::Arr && !e["active_tags"].a.empty()) {
+            std::string ws;
+            for (const auto& t : e["active_tags"].a) {
+                if (!ws.empty()) ws.push_back(',');
+                ws += std::to_string((int64_t)t.num());
+            }
+            mo.ws = std::move(ws);
+        }
+        auto it = prev.find(mo.name);
+        if (it != prev.end()) {
+            mo.fullscreen = it->second.first;
+            mo.topBarH = it->second.second;
+        }
+        mons.push_back(std::move(mo));
+    }
+    if (!mons.empty()) {
+        S.mons = std::move(mons);
+        recomputeWorldBounds();
+    }
+}
+static void applyMangoLayers(const J& root, bool report = false) {
+    const J& arr = root["layers"];
+    if (arr.t != J::Arr) return;
+    // MangoWC IPC reports layer monitor/level/name without pixel geometry; do not invent full-screen blockers.
+    S.layers.clear();
+    g_mangoTopLayerMons.clear();
+    for (const auto& e : arr.a) {
+        std::string monName = e["monitor"].s;
+        std::string layer = e["layer"].s;
+        std::string ns = e["name"].s;
+        bool isTopOrOverlay = (layer == "top" || layer == "overlay");
+        bool ignored = !isTopOrOverlay || isIgnoredLayerNs(ns);
+        if (!ignored && layer == "top") g_mangoTopLayerMons.insert(monName);
+        if (report) {
+            std::printf("%s  %s  %-10s  %s%s\n", monName.c_str(),
+                        ignored ? "ignored" : "tracked", layer.c_str(), ns.c_str(),
+                        (!ignored && layer == "top") ? " (no geometry in Mango IPC; auto top_margin via tiled windows)" : "");
+        }
+    }
+    for (auto& mo : S.mons) {
+        if (!g_mangoTopLayerMons.count(mo.name)) mo.topBarH = 0.f;
+    }
+    recomputeWorldBounds();
+}
+static void applyMangoClients(const J& root) {
+    const J& arr = root["clients"];
+    if (arr.t != J::Arr) return;
+    double tn = nowSec();
+    for (auto& [k, w] : S.wins) w->seen = false;
+    for (auto& mo : S.mons) mo.fullscreen = false;
+
+    std::string focusedId;
+    for (const auto& e : arr.a) {
+        if (e["id"].t != J::Num) continue;
+        std::string addr = std::to_string((int64_t)e["id"].num());
+        auto& up = S.wins[addr];
+        if (!up) { up = std::make_unique<Win>(); up->addr = addr; up->seed = frand(0, 1000); }
+        Win& w = *up;
+        w.seen = true;
+        w.mapped = true;
+        w.hidden = e["is_minimized"].truthy();
+        w.visible = e["is_visible"].t == J::Bool ? e["is_visible"].b : true;
+        w.floating = e["is_floating"].truthy();
+        w.pinned = e["is_global"].truthy();
+        w.fullscreen = e["is_fullscreen"].truthy();
+        w.ws = e["monitor"].s;
+        w.inGroup = e["is_group"].truthy();
+        bool isFocused = e["is_focused"].truthy();
+        if (isFocused) focusedId = addr;
+
+        float nx = (float)e["x"].num(), ny = (float)e["y"].num();
+        float nw = (float)e["width"].num(), nh = (float)e["height"].num();
+        if (w.visible && !w.hidden && w.fullscreen) {
+            for (auto& mo : S.mons)
+                if (!w.ws.empty() && mo.name == w.ws) mo.fullscreen = true;
+        }
+        w.active = w.visible && !w.hidden && !w.fullscreen && nw > 2 && nh > 2;
+        if (!w.active && w.wasActive && w.hidden && !w.inGroup) dropAll(w);
+        // Окна на неактивных тегах сохраняют сугробы; геометрия догоняется без сброса
+        applyGeometry(w, nx, ny, nw, nh, w.active && w.wasActive, tn);
+        w.wasActive = w.active;
+    }
+
+    if (!focusedId.empty() && focusedId != g_mangoPrevFocusedId) {
+        g_mangoPrevFocusedId = focusedId;
+        auto it = S.wins.find(focusedId);
+        if (it != S.wins.end()) it->second->focus = -(++g_mangoFocusSeq);
+    }
+
+    for (auto it = S.wins.begin(); it != S.wins.end();) {
+        if (!it->second->seen) {
+            if (it->second->active || it->second->wasActive) dropAll(*it->second);
+            it = S.wins.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // Оценка высоты верхнего бара из верхнего края тайловых окон при наличии top-слоя
+    for (auto& mo : S.mons) {
+        if (!g_mangoTopLayerMons.count(mo.name)) continue;
+        float minTopY = 1e9f;
+        for (const auto& [k, w] : S.wins) {
+            if (!w->active || w->floating || w->ws != mo.name) continue;
+            if (w->y >= mo.y) minTopY = std::min(minTopY, w->y - mo.y);
+        }
+        if (minTopY < 1e8f) {
+            float inferred = std::max(0.f, minTopY - g_mangoGapOuterV);
+            if (inferred < mo.h * 0.2f) mo.topBarH = inferred;
+        }
+    }
+    recomputeWorldBounds();
+
+    S.ztop.clear();
+    for (auto& [k, w] : S.wins) {
+        if (!w->active) continue;
+        bool onPaused = false;
+        for (auto& mo : S.mons) {
+            if (!mo.active() && ((!w->ws.empty() && w->ws == mo.name) ||
+                (w->x + w->w * 0.5f >= mo.x && w->x + w->w * 0.5f < mo.x + mo.w))) {
+                onPaused = true;
+            }
+        }
+        if (!onPaused) S.ztop.push_back(w.get());
+    }
+    std::sort(S.ztop.begin(), S.ztop.end(), [](Win* a, Win* b) { return a->z() > b->z(); });
+}
+
+static void syncState(bool mons, bool clients, bool layers) {
+    if (g_backend == Backend::Mango) {
+        if (mons) applyMangoMonitors(parseJson(mangoReq("get all-monitors")));
+        if (layers) applyMangoLayers(parseJson(mangoReq("get all-layers")));
+        if (clients) applyMangoClients(parseJson(mangoReq("get all-clients")));
+        return;
+    }
+    if (mons) syncMonitors();
+    if (layers) syncLayers();
+    if (clients) syncClients();
+}
+static void syncRounding() {
+    if (g_backend == Backend::Mango) { syncMangoConfig(); return; }
+    J j = parseJson(hyprReq("j/getoption decoration:rounding"));
+    if (j["int"].t == J::Num) S.rounding = (float)j["int"].num();
+}
+static void pollCursor() {
+    J j = parseJson(g_backend == Backend::Mango ? mangoReq("get cursorpos") : hyprReq("j/cursorpos"));
+    pollCursorFromJson(j);
 }
 
 // ============================================================ Wayland / EGL
@@ -1847,7 +2098,7 @@ static pid_t runningPid() {
     std::ifstream f(pidPath()); pid_t pid = 0; f >> pid;
     if (pid <= 0 || pid == getpid()) return 0;
     std::ifstream comm("/proc/" + std::to_string(pid) + "/comm"); std::string c; comm >> c;
-    return ((c == "hyprsnow" || c == "hyprsnow-niri") && kill(pid, 0) == 0) ? pid : 0;
+    return ((c == "hyprsnow" || c == "hyprsnow-niri" || c == "mangosnow") && kill(pid, 0) == 0) ? pid : 0;
 }
 static bool toggleExisting() {
     pid_t pid = runningPid();
@@ -1872,30 +2123,77 @@ int main(int argc, char** argv) {
     const std::string niriSocket = envs("NIRI_SOCKET");
     const bool useNiri = !generic && niriSocketReachable(niriSocket);
     const bool haveNiri = !ec && access(niri.c_str(), X_OK) == 0;
+    const std::string desktop = envs("XDG_CURRENT_DESKTOP");
+    const bool desktopIsMango = desktop.find("mango") != std::string::npos || desktop.find("Mango") != std::string::npos;
+    const std::string mangoSock = (!generic && !useNiri) ? mangoSocketPath() : std::string{};
+    const bool haveHypr = !envs("HYPRLAND_INSTANCE_SIGNATURE").empty();
+    const bool useMango = !generic && !useNiri && !mangoSock.empty() && (desktopIsMango || !haveHypr);
     if (checkNiri) {
         if (toggle || generic || checkLayers) {
-            fprintf(stderr, "--check inspects Niri IPC only; run it without --toggle, --generic or --check-layers\n");
+            fprintf(stderr, "--check inspects compositor IPC only; run it without --toggle, --generic or --check-layers\n");
             return 2;
         }
-        if (!useNiri) {
-            fprintf(stderr, "--check could not reach NIRI_SOCKET; run it inside a Niri session\n");
+        if (useNiri) {
+            if (!haveNiri) {
+                fprintf(stderr, "--check needs the adjacent hyprsnow-niri executable (build with WITH_NIRI=1)\n");
+                return 1;
+            }
+            execl(niri.c_str(), "hyprsnow-niri", "--check", nullptr);
+            perror("hyprsnow-niri");
             return 1;
         }
-        if (!haveNiri) {
-            fprintf(stderr, "--check needs the adjacent hyprsnow-niri executable (build with WITH_NIRI=1)\n");
-            return 1;
+        if (useMango) {
+            g_backend = Backend::Mango;
+            g_mangoSock = mangoSock;
+            loadConfig();
+            syncMangoConfig();
+            J ver = parseJson(mangoReq("get version"));
+            J mons = parseJson(mangoReq("get all-monitors"));
+            J layers = parseJson(mangoReq("get all-layers"));
+            J clients = parseJson(mangoReq("get all-clients"));
+            J cur = parseJson(mangoReq("get cursorpos"));
+            applyMangoMonitors(mons);
+            applyMangoLayers(layers);
+            applyMangoClients(clients);
+            if (S.mons.empty()) {
+                fprintf(stderr, "Cannot read MangoWC monitors via %s\n", g_mangoSock.c_str());
+                return 1;
+            }
+            std::printf("backend: mango (%s)\n", ver["version"].s.c_str());
+            std::printf("socket: %s\n", g_mangoSock.c_str());
+            std::printf("border_radius: %.0f  gap_outer_vertical: %.0f\n", S.rounding, g_mangoGapOuterV);
+            std::printf("cursor: %s\n", cur["x"].t == J::Num ? "ok" : "unavailable");
+            for (const auto& mo : S.mons) {
+                std::printf("monitor %s: %.0fx%.0f at %.0f,%.0f scale=%.2f active=%d fullscreen=%d topMargin=%.0f\n",
+                            mo.name.c_str(), mo.w, mo.h, mo.x, mo.y, mo.scale, mo.dpms ? 1 : 0, mo.fullscreen ? 1 : 0, mo.topMargin);
+            }
+            std::printf("clients: %zu total, %zu active\n", S.wins.size(), S.ztop.size());
+            return 0;
         }
-        execl(niri.c_str(), "hyprsnow-niri", "--check", nullptr);
-        perror("hyprsnow-niri");
+        fprintf(stderr, "--check could not reach NIRI_SOCKET or a MangoWC socket\n");
         return 1;
     }
-    generic = generic || useNiri || envs("HYPRLAND_INSTANCE_SIGNATURE").empty();
+    if (useMango) g_backend = Backend::Mango;
+    else if (!generic && !useNiri && haveHypr) g_backend = Backend::Hyprland;
+    else g_backend = Backend::Generic;
+    generic = g_backend == Backend::Generic;
     if (checkLayers) {
         if (generic || toggle) {
-            fprintf(stderr, "--check-layers requires Hyprland and runs separately from --toggle or --generic\n");
+            fprintf(stderr, "--check-layers requires Hyprland or MangoWC and runs separately from --toggle or --generic\n");
             return 2;
         }
         loadConfig();
+        if (g_backend == Backend::Mango) {
+            g_mangoSock = mangoSock;
+            applyMangoMonitors(parseJson(mangoReq("get all-monitors")));
+            J layers = parseJson(mangoReq("get all-layers"));
+            if (S.mons.empty() || layers.t != J::Obj) {
+                fprintf(stderr, "Cannot read MangoWC monitors or layers\n");
+                return 1;
+            }
+            applyMangoLayers(layers, true);
+            return 0;
+        }
         g_hyprDir = hyprDir();
         syncMonitors();
         J layers = parseJson(hyprReq("j/layers"));
@@ -1927,7 +2225,8 @@ int main(int argc, char** argv) {
     if (useNiri) fprintf(stderr, "Niri backend unavailable, using simple snowfall (build with WITH_NIRI=1)\n");
     if (!niriSocket.empty() && !useNiri && !generic)
         fprintf(stderr, "Ignoring unreachable NIRI_SOCKET; using Hyprland IPC\n");
-    if (!generic) g_hyprDir = hyprDir();
+    if (g_backend == Backend::Hyprland) g_hyprDir = hyprDir();
+    else if (g_backend == Backend::Mango) g_mangoSock = mangoSock;
     loadConfig();
 
     W.dpy = wl_display_connect(nullptr);
@@ -1945,9 +2244,12 @@ int main(int argc, char** argv) {
     if (!generic) {
         syncRounding();
         syncState(true, true, true);
-        generic = S.mons.empty();
+        if (S.mons.empty()) { g_backend = Backend::Generic; generic = true; }
     }
-    fprintf(stderr, "hyprsnow: %s\n", generic ? "Wayland snowfall" : "Hyprland interactive");
+    const char* modeName = g_backend == Backend::Mango ? "MangoWC interactive"
+                         : g_backend == Backend::Hyprland ? "Hyprland interactive"
+                         : "Wayland snowfall";
+    fprintf(stderr, "hyprsnow: %s\n", modeName);
     // Layer-shell gives logical sizes but no global layout. Use a virtual row.
     auto refreshOutputs = [] {
         S.mons.clear();
@@ -1973,15 +2275,18 @@ int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
     int sfd = signalfd(-1, &ss, SFD_CLOEXEC | SFD_NONBLOCK);
     int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
-    int efd = generic ? -1 : connectUnix(g_hyprDir + "/.socket2.sock");
+    int efd = g_backend == Backend::Hyprland ? connectUnix(g_hyprDir + "/.socket2.sock") : -1;
     if (efd >= 0) fcntl(efd, F_SETFL, fcntl(efd, F_GETFL) | O_NONBLOCK);
+    int mfdClients = g_backend == Backend::Mango ? openMangoWatch("watch all-clients") : -1;
+    int mfdMons = g_backend == Backend::Mango ? openMangoWatch("watch all-monitors") : -1;
     int ifd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     mkdir(cfgDir().c_str(), 0755);
     if (ifd >= 0) inotify_add_watch(ifd, cfgDir().c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
 
     bool timerOn = false; int curFps = 0;
     auto armTimer = [&](bool on) {
-        if (!generic && efd < 0 && W.running) on = true;
+        if (g_backend == Backend::Hyprland && efd < 0 && W.running) on = true;
+        if (g_backend == Backend::Mango && (mfdClients < 0 || mfdMons < 0) && W.running) on = true;
         if (on == timerOn && cfg.fps == curFps) return;
         itimerspec its{};
         if (on) { long ns = 1000000000L / cfg.fps; its.it_interval.tv_nsec = ns; its.it_value.tv_nsec = ns; }
@@ -2000,7 +2305,12 @@ int main(int argc, char** argv) {
     armTimer(anyActive());
     double boostUntil = nowSec() + 1.0, last = nowSec();
     int tick = 0;
-    std::string evbuf;
+    std::string evbuf, mClientsBuf, mMonsBuf;
+    auto hasEventStream = [&] {
+        if (g_backend == Backend::Hyprland) return efd >= 0;
+        if (g_backend == Backend::Mango) return mfdClients >= 0 && mfdMons >= 0;
+        return false;
+    };
 
     while (W.running) {
         if (generic && outputsChanged) {
@@ -2008,9 +2318,17 @@ int main(int argc, char** argv) {
             armTimer(anyActive());
         }
         wl_display_flush(W.dpy);
-        pollfd fds[5] = {{wl_display_get_fd(W.dpy), POLLIN, 0}, {tfd, POLLIN, 0}, {efd, POLLIN, 0}, {ifd, POLLIN, 0}, {sfd, POLLIN, 0}};
+        pollfd fds[7] = {
+            {wl_display_get_fd(W.dpy), POLLIN, 0},
+            {tfd, POLLIN, 0},
+            {efd, POLLIN, 0},
+            {ifd, POLLIN, 0},
+            {sfd, POLLIN, 0},
+            {mfdClients, POLLIN, 0},
+            {mfdMons, POLLIN, 0},
+        };
         if (wl_display_prepare_read(W.dpy) != 0) { wl_display_dispatch_pending(W.dpy); continue; }
-        int r = poll(fds, 5, -1);
+        int r = poll(fds, 7, -1);
         if (r < 0) { wl_display_cancel_read(W.dpy); if (errno == EINTR) continue; break; }
         if (fds[0].revents & POLLIN) wl_display_read_events(W.dpy); else wl_display_cancel_read(W.dpy);
         if (wl_display_dispatch_pending(W.dpy) < 0) break;
@@ -2020,8 +2338,51 @@ int main(int argc, char** argv) {
         if (ifd >= 0 && (fds[3].revents & POLLIN)) {
             char b[4096]; while (read(ifd, b, sizeof b) > 0) {}
             loadConfig();
+            if (g_backend == Backend::Mango) syncMangoConfig();
             recomputeWorldBounds();
             armTimer(anyActive());
+        }
+        if (mfdMons >= 0 && (fds[6].revents & (POLLIN | POLLHUP))) {
+            char b[16384]; ssize_t n; bool closed = false, updated = false;
+            while ((n = read(mfdMons, b, sizeof b)) > 0) mMonsBuf.append(b, (size_t)n);
+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) closed = true;
+            std::string lastLine;
+            size_t pos;
+            while ((pos = mMonsBuf.find('\n')) != std::string::npos) {
+                lastLine = mMonsBuf.substr(0, pos);
+                mMonsBuf.erase(0, pos + 1);
+                updated = true;
+            }
+            if (closed) { close(mfdMons); mfdMons = -1; }
+            if (updated && !lastLine.empty()) {
+                applyMangoMonitors(parseJson(lastLine));
+                applyMangoLayers(parseJson(mangoReq("get all-layers")));
+                bool on = anyActive();
+                if (!on) renderAll();
+                armTimer(on);
+                if (on) last = nowSec();
+            }
+        }
+        if (mfdClients >= 0 && (fds[5].revents & (POLLIN | POLLHUP))) {
+            char b[16384]; ssize_t n; bool closed = false, updated = false;
+            while ((n = read(mfdClients, b, sizeof b)) > 0) mClientsBuf.append(b, (size_t)n);
+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) closed = true;
+            std::string lastLine;
+            size_t pos;
+            while ((pos = mClientsBuf.find('\n')) != std::string::npos) {
+                lastLine = mClientsBuf.substr(0, pos);
+                mClientsBuf.erase(0, pos + 1);
+                updated = true;
+            }
+            if (closed) { close(mfdClients); mfdClients = -1; }
+            if (updated && !lastLine.empty()) {
+                boostUntil = nowSec() + 1.1;
+                applyMangoClients(parseJson(lastLine));
+                bool on = anyActive();
+                if (!on) renderAll();
+                armTimer(on);
+                if (on) last = nowSec();
+            }
         }
         if (efd >= 0 && (fds[2].revents & (POLLIN | POLLHUP))) {
             char b[8192]; ssize_t n; bool needMons = false, needClients = false, needLayers = false, closed = false;
@@ -2063,10 +2424,10 @@ int main(int argc, char** argv) {
             last = tn;
             ++tick;
 
-            // IPC: j/monitors только по событиям (или редкий fallback если socket2 недоступен),
+            // IPC: j/monitors только по событиям (или редкий fallback если stream недоступен),
             // j/layers — по событиям + ~5 Гц, j/clients — во время анимаций и ~10 Гц в покое.
             bool boosted = tn < boostUntil || tn < S.geomActiveUntil;
-            bool doMons = (efd < 0 && tick % (cfg.fps * 2) == 0);
+            bool doMons = !hasEventStream() && (tick % (cfg.fps * 2) == 0);
             bool doLayers = (tick % std::max(1, cfg.fps / 5) == 0);
             bool doClients = boosted || (tick % std::max(1, cfg.fps / 10) == 0);
             if (!generic && (doMons || doClients || doLayers)) syncState(doMons, doClients, doLayers);
@@ -2079,7 +2440,7 @@ int main(int argc, char** argv) {
             for (int s = 0; s < sub; ++s) step(subDt);
 
             renderAll();
-            if (!anyActive() && (generic || efd >= 0)) { S.ps.clear(); renderAll(); armTimer(false); }
+            if (!anyActive() && (generic || hasEventStream())) { S.ps.clear(); renderAll(); armTimer(false); }
         }
     }
 
@@ -2099,7 +2460,7 @@ int main(int argc, char** argv) {
     if (W.reg) wl_registry_destroy(W.reg);
     wl_display_flush(W.dpy);
     wl_display_disconnect(W.dpy);
-    for (int fd : {tfd, sfd, efd, ifd}) if (fd >= 0) close(fd);
+    for (int fd : {tfd, sfd, efd, mfdClients, mfdMons, ifd}) if (fd >= 0) close(fd);
     unlink(pidPath().c_str());
     return 0;
 }

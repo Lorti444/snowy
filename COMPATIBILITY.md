@@ -24,8 +24,9 @@
 | Среда | Режим и проверка |
 |---|---|
 | [Niri](https://github.com/niri-wm/niri) 26.04 | В сборке с [Nirisnow](nirisnow/README.md) есть сугробы, осыпание при прокрутке, сосульки и пауза в fullscreen. Без реакции на мышь. Во вложенном Niri проверены запуск, диагностика и вывод кадров. Версия 26.04 рассчитывает позиции тайлов приближённо. При сборке без Rust доступен обычный снегопад. |
+| MangoWC | Интерактивный режим через прямой Unix-сокет MangoWC (`MANGO_INSTANCE_SIGNATURE` или `$XDG_RUNTIME_DIR/mango-*.sock`): сугробы, сосульки, реакция на мышь, осыпание при перемещении/ресайзе/закрытии, пауза в fullscreen, автоопределение высоты верхнего бара по тайловым окнам (так как `get all-layers` не возвращает геометрию слоёв) и `border_radius` из `~/.config/mango/config.conf`. Диагностика: `hyprsnow --check` и `hyprsnow --check-layers`. |
 | KDE Plasma Wayland | Обычный снегопад. Проверены запуск и отправка кадров на виртуальном выходе KWin. Панели Plasma в этом тесте не запускались. |
-| [Sway](https://github.com/swaywm/sway), [labwc](https://github.com/labwc/labwc), [Wayfire](https://github.com/WayfireWM/wayfire), MangoWC, river | Ожидается обычный снегопад при наличии zwlr_layer_shell_v1, EGL и GLES 3.0. В этих сеансах не проверено. |
+| [Sway](https://github.com/swaywm/sway), [labwc](https://github.com/labwc/labwc), [Wayfire](https://github.com/WayfireWM/wayfire), river | Ожидается обычный снегопад при наличии zwlr_layer_shell_v1, EGL и GLES 3.0. В этих сеансах не проверено. |
 | GNOME Shell / Mutter без layer-shell, X11, включая обычный i3 | Запуск оверлея в таком сеансе не поддерживается. |
 
 Вложенный композитор и основная сессия могут запускать снег независимо: `--toggle` управляет экземпляром текущего Wayland-дисплея. Перед обновлением с 0.1.x остановите старый экземпляр.

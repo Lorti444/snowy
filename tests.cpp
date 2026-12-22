@@ -83,6 +83,56 @@ static void niriSocketTests() {
     assert(rmdir(dir) == 0);
 }
 
+static void mangoTests() {
+    S = Sim{};
+    g_mangoTopLayerMons.clear();
+    g_mangoFocusSeq = 0;
+    g_mangoPrevFocusedId.clear();
+
+    std::istringstream mcfg("# MangoWC config\nborder_radius = 6\ngap_outer_vertical = 8\n");
+    parseMangoConfigStream(mcfg);
+    assert(S.rounding == 6.f);
+    assert(g_mangoGapOuterV == 8.f);
+
+    applyMangoMonitors(parseJson(R"({"monitors":[
+        {"name":"eDP-1","active":true,"x":0,"y":0,"width":1366,"height":768,"scale":1,"transform":"normal","active_tags":[2]},
+        {"name":"HDMI-A-1","active":true,"x":1366,"y":0,"width":1080,"height":1920,"scale":1.25,"transform":"90","active_tags":[1]}
+    ]})"));
+    assert(S.mons.size() == 2);
+    assert(S.mons[0].name == "eDP-1" && S.mons[0].w == 1366.f && S.mons[0].h == 768.f && S.mons[0].ws == "2");
+    assert(S.mons[1].name == "HDMI-A-1" && S.mons[1].w == 1920.f && S.mons[1].h == 1080.f);
+
+    applyMangoLayers(parseJson(R"({"layers":[
+        {"monitor":"eDP-1","layer":"background","name":"wallpaper"},
+        {"monitor":"eDP-1","layer":"top","name":"waybar"},
+        {"monitor":"eDP-1","layer":"overlay","name":"hyprsnow"}
+    ]})"));
+    assert(S.layers.empty());
+    assert(g_mangoTopLayerMons.count("eDP-1") == 1);
+    assert(g_mangoTopLayerMons.count("HDMI-A-1") == 0);
+
+    cfg = Config{};
+    applyMangoClients(parseJson(R"({"clients":[
+        {"id":10,"monitor":"eDP-1","is_visible":true,"is_focused":true,"is_fullscreen":false,"is_floating":false,"is_minimized":false,"is_global":false,"is_group":false,"x":8,"y":48,"width":1350,"height":712},
+        {"id":11,"monitor":"eDP-1","is_visible":false,"is_focused":false,"is_fullscreen":false,"is_floating":false,"is_minimized":false,"is_global":false,"is_group":false,"x":8,"y":48,"width":1350,"height":712},
+        {"id":12,"monitor":"eDP-1","is_visible":true,"is_focused":false,"is_fullscreen":false,"is_floating":true,"is_minimized":false,"is_global":false,"is_group":false,"x":200,"y":120,"width":500,"height":300}
+    ]})"));
+    assert(S.wins.size() == 3);
+    assert(S.ztop.size() == 2);
+    assert(S.ztop[0]->addr == "12"); // floating on top
+    assert(S.ztop[1]->addr == "10");
+    assert(S.mons[0].topBarH == 40.f); // 48 - gap_outer_vertical(8)
+    assert(S.mons[0].topMargin == 40.f);
+    assert(S.mons[1].topMargin == 0.f);
+
+    // Fullscreen client pauses its monitor
+    applyMangoClients(parseJson(R"({"clients":[
+        {"id":10,"monitor":"eDP-1","is_visible":true,"is_focused":true,"is_fullscreen":true,"is_floating":false,"is_minimized":false,"is_global":false,"is_group":false,"x":0,"y":0,"width":1366,"height":768}
+    ]})"));
+    assert(S.mons[0].fullscreen);
+    assert(S.ztop.empty());
+}
+
 static void pidPathTests() {
     const std::filesystem::path runtime("/run/user/1000");
     const auto expected = pidPathFor(runtime, "wayland-0");
@@ -96,5 +146,6 @@ int main() {
     niriSocketTests();
     layerTests();
     physicsTests();
-    puts("Niri socket, layer, config and snow physics tests passed");
+    mangoTests();
+    puts("Niri socket, MangoWC, layer, config and snow physics tests passed");
 }
