@@ -233,8 +233,19 @@ static std::string g_hyprDir;
 static std::string g_mangoSock;
 static float g_mangoGapOuterV = 0.f;
 static std::unordered_set<std::string> g_mangoTopLayerMons;
+static std::unordered_set<std::string> g_mangoWaybarMons;
 static int g_mangoFocusSeq = 0;
 static std::string g_mangoPrevFocusedId;
+
+struct WaybarGeom {
+    bool valid = false;
+    float height = 0.f;
+    float marginTop = 0.f;
+    float marginBottom = 0.f;
+    float marginLeft = 0.f;
+    float marginRight = 0.f;
+};
+static WaybarGeom g_waybarGeom;
 
 static int connectUnix(const std::string& path) {
     sockaddr_un a{};
@@ -1391,12 +1402,91 @@ static void parseMangoConfigStream(std::istream& f) {
     S.rounding = radius;
     g_mangoGapOuterV = gapV;
 }
+static std::string stripJsonComments(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    bool inStr = false, esc = false;
+    for (size_t i = 0; i < in.size(); ++i) {
+        char c = in[i];
+        if (inStr) {
+            out.push_back(c);
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        if (c == '"') { inStr = true; out.push_back(c); continue; }
+        if (c == '/' && i + 1 < in.size() && in[i + 1] == '/') {
+            while (i < in.size() && in[i] != '\n') ++i;
+            if (i < in.size()) out.push_back('\n');
+            continue;
+        }
+        if (c == '/' && i + 1 < in.size() && in[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < in.size() && !(in[i] == '*' && in[i + 1] == '/')) ++i;
+            ++i;
+            continue;
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+static WaybarGeom parseWaybarConfigText(const std::string& raw) {
+    WaybarGeom g;
+    J j = parseJson(stripJsonComments(raw));
+    if (j.t != J::Obj) return g;
+    if (j["position"].t == J::Str && j["position"].s != "top") return g;
+    float h = j["height"].t == J::Num ? (float)j["height"].num() : 0.f;
+    if (h <= 0.f || h > 200.f) return g;
+    g.valid = true;
+    g.height = h;
+    g.marginTop = j["margin-top"].t == J::Num ? std::max(0.f, (float)j["margin-top"].num()) : 0.f;
+    g.marginBottom = j["margin-bottom"].t == J::Num ? std::max(0.f, (float)j["margin-bottom"].num()) : 0.f;
+    g.marginLeft = j["margin-left"].t == J::Num ? std::max(0.f, (float)j["margin-left"].num()) : 0.f;
+    g.marginRight = j["margin-right"].t == J::Num ? std::max(0.f, (float)j["margin-right"].num()) : 0.f;
+    return g;
+}
+static void syncWaybarConfig() {
+    g_waybarGeom = WaybarGeom{};
+    std::string x = envs("XDG_CONFIG_HOME");
+    if (x.empty()) x = envs("HOME") + "/.config";
+    for (const char* name : {"/waybar/config.jsonc", "/waybar/config"}) {
+        std::ifstream f(x + name);
+        if (!f.good()) continue;
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        WaybarGeom g = parseWaybarConfigText(ss.str());
+        if (g.valid) { g_waybarGeom = g; return; }
+    }
+}
+static void rebuildMangoLayerRects() {
+    S.layers.clear();
+    for (auto& mo : S.mons) {
+        if (!g_mangoTopLayerMons.count(mo.name)) {
+            mo.topBarH = 0.f;
+            continue;
+        }
+        if (g_mangoWaybarMons.count(mo.name) && g_waybarGeom.valid) {
+            float reserved = g_waybarGeom.marginTop + g_waybarGeom.height + g_waybarGeom.marginBottom;
+            mo.topBarH = std::max(mo.topBarH, reserved);
+            float lx = mo.x + g_waybarGeom.marginLeft;
+            float ly = mo.y + g_waybarGeom.marginTop;
+            float lw = std::max(0.f, mo.w - g_waybarGeom.marginLeft - g_waybarGeom.marginRight);
+            if (lw > 1.f && g_waybarGeom.height > 1.f) {
+                S.layers.push_back({lx, ly, lw, g_waybarGeom.height, 2, "waybar"});
+            }
+        } else if (mo.topBarH > 0.5f) {
+            S.layers.push_back({mo.x, mo.y, mo.w, mo.topBarH, 2, "mango-top-bar"});
+        }
+    }
+}
 static void syncMangoConfig() {
     std::string x = envs("XDG_CONFIG_HOME");
     if (x.empty()) x = envs("HOME") + "/.config";
     std::ifstream file(x + "/mango/config.conf");
     if (file.good()) parseMangoConfigStream(file);
     else { S.rounding = 0.f; g_mangoGapOuterV = 0.f; }
+    syncWaybarConfig();
 }
 static void applyMangoMonitors(const J& root) {
     const J& arr = root["monitors"];
@@ -1440,25 +1530,30 @@ static void applyMangoMonitors(const J& root) {
 static void applyMangoLayers(const J& root, bool report = false) {
     const J& arr = root["layers"];
     if (arr.t != J::Arr) return;
-    // MangoWC IPC reports layer monitor/level/name without pixel geometry; do not invent full-screen blockers.
-    S.layers.clear();
+    // MangoWC IPC reports layer monitor/level/name without pixel geometry.
     g_mangoTopLayerMons.clear();
+    g_mangoWaybarMons.clear();
     for (const auto& e : arr.a) {
         std::string monName = e["monitor"].s;
         std::string layer = e["layer"].s;
         std::string ns = e["name"].s;
         bool isTopOrOverlay = (layer == "top" || layer == "overlay");
         bool ignored = !isTopOrOverlay || isIgnoredLayerNs(ns);
-        if (!ignored && layer == "top") g_mangoTopLayerMons.insert(monName);
+        if (!ignored && layer == "top") {
+            g_mangoTopLayerMons.insert(monName);
+            if (ns == "waybar") g_mangoWaybarMons.insert(monName);
+        }
         if (report) {
             std::printf("%s  %s  %-10s  %s%s\n", monName.c_str(),
                         ignored ? "ignored" : "tracked", layer.c_str(), ns.c_str(),
-                        (!ignored && layer == "top") ? " (no geometry in Mango IPC; auto top_margin via tiled windows)" : "");
+                        (!ignored && layer == "top")
+                            ? (ns == "waybar" && g_waybarGeom.valid
+                                ? " (occluded via waybar config geometry)"
+                                : " (no geometry in Mango IPC; auto top_margin via tiled windows)")
+                            : "");
         }
     }
-    for (auto& mo : S.mons) {
-        if (!g_mangoTopLayerMons.count(mo.name)) mo.topBarH = 0.f;
-    }
+    rebuildMangoLayerRects();
     recomputeWorldBounds();
 }
 static void applyMangoClients(const J& root) {
@@ -1518,6 +1613,7 @@ static void applyMangoClients(const J& root) {
     // Оценка высоты верхнего бара из верхнего края тайловых окон при наличии top-слоя
     for (auto& mo : S.mons) {
         if (!g_mangoTopLayerMons.count(mo.name)) continue;
+        if (g_mangoWaybarMons.count(mo.name) && g_waybarGeom.valid) continue;
         float minTopY = 1e9f;
         for (const auto& [k, w] : S.wins) {
             if (!w->active || w->floating || w->ws != mo.name) continue;
@@ -1528,6 +1624,7 @@ static void applyMangoClients(const J& root) {
             if (inferred < mo.h * 0.2f) mo.topBarH = inferred;
         }
     }
+    rebuildMangoLayerRects();
     recomputeWorldBounds();
 
     S.ztop.clear();
@@ -1617,7 +1714,8 @@ static void createSurface(Output& o) {
     wl_region_destroy(empty);
     if (W.fsm) { o.fs = wp_fractional_scale_manager_v1_get_fractional_scale(W.fsm, o.surf); wp_fractional_scale_v1_add_listener(o.fs, &fsL, &o); }
     if (W.vpr) o.vp = wp_viewporter_get_viewport(W.vpr, o.surf);
-    o.ls = zwlr_layer_shell_v1_get_layer_surface(W.layer, o.surf, o.wo, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "hyprsnow");
+    uint32_t layerLevel = g_backend == Backend::Mango ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+    o.ls = zwlr_layer_shell_v1_get_layer_surface(W.layer, o.surf, o.wo, layerLevel, "hyprsnow");
     zwlr_layer_surface_v1_set_anchor(o.ls, 15);
     zwlr_layer_surface_v1_set_size(o.ls, 0, 0);
     zwlr_layer_surface_v1_set_exclusive_zone(o.ls, -1);
@@ -2185,6 +2283,7 @@ int main(int argc, char** argv) {
         loadConfig();
         if (g_backend == Backend::Mango) {
             g_mangoSock = mangoSock;
+            syncMangoConfig();
             applyMangoMonitors(parseJson(mangoReq("get all-monitors")));
             J layers = parseJson(mangoReq("get all-layers"));
             if (S.mons.empty() || layers.t != J::Obj) {
@@ -2355,12 +2454,14 @@ int main(int argc, char** argv) {
             }
             if (closed) { close(mfdMons); mfdMons = -1; }
             if (updated && !lastLine.empty()) {
+                bool wasActive = anyActive();
+                syncMangoConfig();
                 applyMangoMonitors(parseJson(lastLine));
                 applyMangoLayers(parseJson(mangoReq("get all-layers")));
                 bool on = anyActive();
                 if (!on) renderAll();
                 armTimer(on);
-                if (on) last = nowSec();
+                if (on && !wasActive) last = nowSec();
             }
         }
         if (mfdClients >= 0 && (fds[5].revents & (POLLIN | POLLHUP))) {
@@ -2376,12 +2477,13 @@ int main(int argc, char** argv) {
             }
             if (closed) { close(mfdClients); mfdClients = -1; }
             if (updated && !lastLine.empty()) {
+                bool wasActive = anyActive();
                 boostUntil = nowSec() + 1.1;
                 applyMangoClients(parseJson(lastLine));
                 bool on = anyActive();
                 if (!on) renderAll();
                 armTimer(on);
-                if (on) last = nowSec();
+                if (on && !wasActive) last = nowSec();
             }
         }
         if (efd >= 0 && (fds[2].revents & (POLLIN | POLLHUP))) {

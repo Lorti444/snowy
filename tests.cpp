@@ -86,6 +86,8 @@ static void niriSocketTests() {
 static void mangoTests() {
     S = Sim{};
     g_mangoTopLayerMons.clear();
+    g_mangoWaybarMons.clear();
+    g_waybarGeom = WaybarGeom{};
     g_mangoFocusSeq = 0;
     g_mangoPrevFocusedId.clear();
 
@@ -102,12 +104,27 @@ static void mangoTests() {
     assert(S.mons[0].name == "eDP-1" && S.mons[0].w == 1366.f && S.mons[0].h == 768.f && S.mons[0].ws == "2");
     assert(S.mons[1].name == "HDMI-A-1" && S.mons[1].w == 1920.f && S.mons[1].h == 1080.f);
 
+    // Waybar config with JSONC comments
+    g_waybarGeom = parseWaybarConfigText(R"({
+        // top bar
+        "position": "top",
+        "height": 30,
+        "margin-top": 10,
+        "margin-left": 10,
+        "margin-right": 10
+    })");
+    assert(g_waybarGeom.valid && g_waybarGeom.height == 30.f && g_waybarGeom.marginTop == 10.f);
+
     applyMangoLayers(parseJson(R"({"layers":[
         {"monitor":"eDP-1","layer":"background","name":"wallpaper"},
         {"monitor":"eDP-1","layer":"top","name":"waybar"},
         {"monitor":"eDP-1","layer":"overlay","name":"hyprsnow"}
     ]})"));
-    assert(S.layers.empty());
+    assert(S.layers.size() == 1);
+    assert(S.layers[0].x == 10.f && S.layers[0].y == 10.f && S.layers[0].w == 1346.f && S.layers[0].h == 30.f);
+    assert(occludedByLayer(600, 20));
+    assert(!occludedByLayer(600, 5));
+    assert(!occludedByLayer(600, 44));
     assert(g_mangoTopLayerMons.count("eDP-1") == 1);
     assert(g_mangoTopLayerMons.count("HDMI-A-1") == 0);
 
