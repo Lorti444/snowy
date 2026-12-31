@@ -147,6 +147,13 @@ static void mangoTests() {
     ]})"));
     assert(S.mons[0].fullscreen);
     assert(S.ztop.empty());
+
+    // MangoWC client polling keeps tracking floating windows even when watch stream is silent
+    assert(shouldPollMangoClients(true, false, 1, 60));
+    assert(shouldPollMangoClients(false, true, 2, 60));
+    assert(!shouldPollMangoClients(false, true, 1, 60));
+    assert(shouldPollMangoClients(false, false, 6, 60));
+    assert(!shouldPollMangoClients(false, false, 2, 60));
 }
 
 static void modeTests() {

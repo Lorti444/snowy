@@ -1753,6 +1753,12 @@ static void applyMangoClients(const J& root) {
     std::sort(S.ztop.begin(), S.ztop.end(), [](Win* a, Win* b) { return a->z() > b->z(); });
 }
 
+static bool shouldPollMangoClients(bool boosted, bool hasFloating, int tick, int fps) {
+    if (boosted) return true;
+    int hz = hasFloating ? 30 : 10;
+    return tick % std::max(1, fps / hz) == 0;
+}
+
 static void syncState(bool mons, bool clients, bool layers) {
     if (g_backend == Backend::Mango) {
         if (mons) applyMangoMonitors(parseJson(mangoReq("get all-monitors")));
@@ -2847,15 +2853,21 @@ int main(int argc, char** argv) {
             last = tn;
             ++tick;
 
-            // При живых event-stream (Hyprland socket2 / Mango watch) не спамим лишним опросом.
+            // MangoWC watch all-clients не шлёт события при movewin/resizewin/centerwin и интерактивном перетаскивании,
+            // поэтому геометрию опрашиваем постоянно: каждый кадр при движении/анимации (boosted),
+            // 30 Гц при наличии плавающего окна и 10 Гц в остальном случае.
             bool boosted = tn < boostUntil || tn < S.geomActiveUntil;
             bool streamAlive = hasEventStream();
+            bool hasFloating = false;
+            if (g_backend == Backend::Mango && !boosted) {
+                for (const Win* w : S.ztop) if (w->floating) { hasFloating = true; break; }
+            }
             bool doMons = !streamAlive && (tick % (cfg.fps * 2) == 0);
             bool doLayers = (g_backend == Backend::Mango && streamAlive)
                           ? (tick % std::max(1, cfg.fps) == 0)
                           : (tick % std::max(1, cfg.fps / 5) == 0);
-            bool doClients = (g_backend == Backend::Mango && streamAlive)
-                           ? boosted
+            bool doClients = (g_backend == Backend::Mango)
+                           ? shouldPollMangoClients(boosted, hasFloating, tick, cfg.fps)
                            : (boosted || (tick % std::max(1, cfg.fps / 10) == 0));
             if (!generic && (doMons || doClients || doLayers)) syncState(doMons, doClients, doLayers);
             if (!generic && cfg.mouse && (tick % std::max(1, cfg.fps / 30) == 0)) pollCursor();
