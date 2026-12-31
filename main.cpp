@@ -2441,7 +2441,7 @@ int main(int argc, char** argv) {
         } else if (!strncmp(argv[i], "--mode=", 7)) {
             requestedMode = argv[i] + 7;
         }
-        else if (!strcmp(argv[i], "--version")) { puts("snowy 0.3.0"); return 0; }
+        else if (!strcmp(argv[i], "--version")) { puts("snowy 0.3.1"); return 0; }
         else if (!strcmp(argv[i], "--help")) {
             puts("snowy [--toggle] [--mode <name>] [--next-mode] [--pick-mode] [--clear] [--list-modes] [--current-mode] [--generic] [--check-layers] [--check] [--version]\n"
                  "config: ~/.config/snowy/snowy.conf");

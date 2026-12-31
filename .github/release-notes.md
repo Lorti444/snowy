@@ -2,7 +2,10 @@
   <img src="https://raw.githubusercontent.com/Lorti444/snowy/main/assets/snowy-banner.png" alt="Snowy — Interactive snowfall for MangoWC" width="760">
 </p>
 
-## ❄ Snowy v0.3.0
+## ❄ Snowy v0.3.1
+
+### What's fixed
+- Fixed levitating snow when moving, resizing, or centering floating windows on MangoWC (`watch all-clients` does not emit events during `movewin`/`resizewin`/`centerwin` or mouse dragging, so Snowy now polls at 30 Hz when floating windows exist and every frame during active movement/animation).
 
 Interactive click-through snowfall for **MangoWC** (and Hyprland / generic Wayland layer-shell), based on [tocendence-source/hyprsnow](https://github.com/tocendence-source/hyprsnow).
 
@@ -10,11 +13,11 @@ Interactive click-through snowfall for **MangoWC** (and Hyprland / generic Wayla
 
 #### Arch Linux (recommended)
 
-Download `snowy-0.3.0-1-x86_64.pkg.tar.zst` (and optionally `SHA256SUMS.txt`) from **Assets** below, then run:
+Download `snowy-0.3.1-1-x86_64.pkg.tar.zst` (and optionally `SHA256SUMS.txt`) from **Assets** below, then run:
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-sudo pacman -U snowy-0.3.0-1-x86_64.pkg.tar.zst
+sudo pacman -U snowy-0.3.1-1-x86_64.pkg.tar.zst
 snowy --toggle
 ```
 
@@ -94,10 +97,12 @@ color_shadow   = #DCEEFF
 
 ### По-русски
 
-1. **Скачай** `snowy-0.3.0-1-x86_64.pkg.tar.zst` из раздела **Assets** ниже.
+- **Исправлено:** снег больше не «левитирует» в пустоте при перетаскивании/ресайзе плавающих окон в MangoWC.
+
+1. **Скачай** `snowy-0.3.1-1-x86_64.pkg.tar.zst` из раздела **Assets** ниже.
 2. **Установи** на Arch Linux:
    ```sh
-   sudo pacman -U snowy-0.3.0-1-x86_64.pkg.tar.zst
+   sudo pacman -U snowy-0.3.1-1-x86_64.pkg.tar.zst
    snowy --toggle
    ```
    *(Опционально: `fuzzel` для меню `--pick-mode` и `libnotify` для уведомлений о смене режима.)*

@@ -1,5 +1,5 @@
 pkgname=snowy
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="Interactive Wayland snowfall for MangoWC (and Hyprland)"
 arch=('x86_64' 'aarch64')
