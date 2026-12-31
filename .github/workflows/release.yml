@@ -22,7 +22,7 @@ jobs:
           mkdir -p dist
           docker run --rm -v "$PWD:/repo" archlinux:base-devel bash -euxo pipefail -c '
             pacman -Sy --noconfirm archlinux-keyring || true
-            pacman -Syu --noconfirm wayland wayland-protocols libglvnd pkgconf || (sleep 5 && pacman -Syu --noconfirm wayland wayland-protocols libglvnd pkgconf)
+            pacman -Syu --noconfirm wayland wayland-protocols libglvnd pkgconf libgcc libstdc++ || (sleep 5 && pacman -Syu --noconfirm wayland wayland-protocols libglvnd pkgconf libgcc libstdc++)
             useradd -m builder
             mkdir -p /home/builder/pkg
             cp /repo/{PKGBUILD,Makefile,main.cpp,tests.cpp,snowy.conf,snowy.desktop,wlr-layer-shell-unstable-v1.xml} /home/builder/pkg/

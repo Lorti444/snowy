@@ -5,7 +5,7 @@ pkgdesc="Interactive Wayland snowfall for MangoWC (and Hyprland)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Lorti444/snowy"
 license=('LicenseRef-All-Rights-Reserved')
-depends=('wayland' 'libglvnd' 'gcc-libs' 'glibc')
+depends=('wayland' 'libglvnd' 'libgcc' 'libstdc++' 'glibc')
 makedepends=('wayland-protocols' 'pkgconf')
 optdepends=('fuzzel: mode picker menu (--pick-mode)'
             'libnotify: mode switch notifications')
